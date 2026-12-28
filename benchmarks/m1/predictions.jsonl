@@ -1,0 +1,99 @@
+{"id": "mira-yes", "source": "simulated", "parse": "CHECK_ORDER | Mira | write | The Blue Gate | Mira | move to | Lorn | BEFORE", "answer": "YES"}
+{"id": "mira-no", "source": "simulated", "parse": "CHECK_ORDER | Mira | write | The Blue Gate | Mira | move to | Lorn | BEFORE", "answer": "NO"}
+{"id": "mira-unknown", "source": "simulated", "parse": "CHECK_ORDER | Mira | write | The Blue Gate | Mira | move to | Lorn | BEFORE", "answer": "YES"}
+{"id": "mira-after-yes", "source": "simulated", "parse": "check_order | mira | write | the blue gate | mira | move to | lorn | before", "answer": "Yes."}
+{"id": "mira-after-no", "source": "simulated", "parse": "CHECK_ORDER | Mira | move to | Lorn | Mira | write | The Blue Gate | AFTER", "answer": "NO"}
+{"id": "mira-after-unknown", "source": "simulated", "parse": "CHECK_ORDER | Mira | move to | Lorn | Mira | write | The Blue Gate | AFTER", "answer": "UNKNOWN"}
+{"id": "tovin-yes", "source": "simulated", "parse": "CHECK_ORDER | Tovin | paint | bridge | Tovin | repair | boat | BEFORE", "answer": "YES"}
+{"id": "tovin-no", "source": "simulated", "parse": "CHECK_ORDER | Tovin | paint | bridge | Tovin | repair | boat | AFTER", "answer": "NO"}
+{"id": "tovin-unknown", "source": "simulated", "parse": "CHECK_ORDER | Tovin | paint | bridge | Tovin | repair | boat | BEFORE", "answer": "UNKNOWN"}
+{"id": "sela-orrin-yes", "source": "simulated", "parse": "CHECK_ORDER | Sela | open | shop | Orrin | close | mill | BEFORE", "answer": "YES"}
+{"id": "sela-orrin-no", "source": "simulated", "parse": "CHECK_ORDER | Sela | open | shop | Orrin | close | mill | BEFORE", "answer": "NO"}
+{"id": "sela-orrin-unknown", "source": "simulated", "parse": "CHECK_ORDER | Orrin | open | shop | Sela | close | mill | BEFORE", "answer": "NO"}
+{"id": "runa-yes", "source": "simulated", "parse": "CHECK_ORDER | Runa | sell | farm | Runa | plant | orchard | AFTER", "answer": "YES"}
+{"id": "runa-no", "source": "simulated", "parse": "CHECK_ORDER | Runa | sell | farm | Runa | plant | orchard | AFTER", "answer": "NO"}
+{"id": "runa-unknown", "source": "simulated", "parse": "CHECK_ORDER | Runa | sell | farm | Runa | plant | orchard | AFTER", "answer": "CLARIFY"}
+{"id": "ivo-dema-yes", "source": "simulated", "parse": "CHECK_ORDER | Ivo | send | letter | Dema", "answer": "YES"}
+{"id": "ivo-dema-no", "source": "simulated", "parse": "CHECK_ORDER | Ivo | send | letter | Dema | leave | Varn | BEFORE", "answer": "NO"}
+{"id": "ivo-dema-unknown", "source": "simulated", "parse": "CHECK_ORDER | Ivo | send | letter | Dema | leave | Varn | BEFORE", "answer": "UNKNOWN"}
+{"id": "kessa-yes", "source": "simulated", "parse": "CHECK_ORDER | Kessa | finish | The Salt Road | Kessa | visit | Ombry | BEFORE", "answer": "YES"}
+{"id": "kessa-unknown", "source": "simulated", "parse": "CHECK_ORDER | Kessa | finish | The Salt Road | Kessa | visit | Ombry | BEFORE", "answer": "UNKNOWN"}
+{"id": "bram-lise-yes", "source": "simulated", "parse": "CHECK_ORDER | Bram | fix | clock | Lise | clean | room | AFTER", "answer": "YES"}
+{"id": "bram-lise-no", "source": "simulated", "parse": "CHECK_ORDER | Bram | fix | clock | Lise | clean | room | AFTER", "answer": "NO"}
+{"id": "bram-lise-unknown", "source": "simulated", "parse": "CHECK_ORDER | Bram | fix | clock | Lise | clean | room | AFTER", "answer": "UNKNOWN"}
+{"id": "nolan-yes", "source": "simulated", "parse": "CHECK_ORDER | Nolan | join | choir | Nolan | buy | piano | BEFORE", "answer": "YES"}
+{"id": "nolan-no", "source": "simulated", "parse": "CHECK_ORDER | Nolan | join | choir | Nolan | buy | piano | BEFORE", "answer": "NO"}
+{"id": "nolan-unknown", "source": "simulated", "parse": "CHECK_ORDER | Nolan | join | choir | Nolan | buy | piano | BEFORE", "answer": "UNKNOWN"}
+{"id": "fenna-yes", "source": "simulated", "parse": "CHECK_ORDER | Fenna | teach | class | Fenna | write | Seven Lamps | BEFORE", "answer": "YES"}
+{"id": "fenna-no", "source": "simulated", "parse": "CHECK_ORDER | Fenna | teach | class | Fenna | write | Seven Lamps | BEFORE", "answer": "NO"}
+{"id": "fenna-unknown", "source": "simulated", "parse": "CHECK_ORDER | Fenna | teach | class | Fenna | write | Seven Lamps | BEFORE", "answer": "UNKNOWN"}
+{"id": "ada-pell-yes", "source": "simulated", "parse": "CHECK_ORDER | Pell | lock | gate | Ada | feed | horses | AFTER", "answer": "YES"}
+{"id": "ada-pell-no", "source": "simulated", "parse": "CHECK_ORDER | Pell | lock | gate | Ada | feed | horses | AFTER", "answer": "NO"}
+{"id": "ada-pell-unknown", "source": "simulated", "parse": "CHECK_ORDER | Pell | lock | gate | Ada | feed | horses | AFTER", "answer": "UNKNOWN"}
+{"id": "goran-yes", "source": "simulated", "parse": "CHECK_ORDER | Goran | build | wall | Goran | dig | well | BEFORE", "answer": "YES"}
+{"id": "goran-no", "source": "simulated", "parse": "CHECK_ORDER | Goran | build | wall | Goran | dig | well | BEFORE", "answer": "NO"}
+{"id": "goran-unknown", "source": "simulated", "parse": "CHECK_ORDER | Goran | build | wall | Goran | dig | well | BEFORE", "answer": "UNKNOWN"}
+{"id": "tess-milo-yes", "source": "simulated", "parse": "CHECK_ORDER | Tess | call | Hana | Milo | reach | station | BEFORE", "answer": "YES"}
+{"id": "tess-milo-no", "source": "simulated", "parse": "CHECK_ORDER | Tess | call | Hana | Milo | reach | station | BEFORE", "answer": "NO"}
+{"id": "tess-milo-unknown", "source": "simulated", "parse": "CHECK_ORDER | Tess | call | Hana | Milo | reach | station | BEFORE", "answer": "UNKNOWN"}
+{"id": "odile-yes", "source": "simulated", "parse": "CHECK_ORDER | Odile | leave | band | Odile | record | Glass River | AFTER", "answer": "YES"}
+{"id": "odile-no", "source": "simulated", "parse": "CHECK_ORDER | Odile | leave | band | Odile | record | Glass River | AFTER", "answer": "NO"}
+{"id": "odile-unknown", "source": "simulated", "parse": "CHECK_ORDER | Odile | leave | band | Odile | record | Glass River | AFTER", "answer": "UNKNOWN"}
+{"id": "jun-petra-yes", "source": "simulated", "parse": "CHECK_ORDER | Jun | mail | parcel | Petra | pay | bill | BEFORE", "answer": "YES"}
+{"id": "jun-petra-no", "source": "simulated", "parse": "CHECK_ORDER | Jun | mail | parcel | Petra | pay | bill | BEFORE", "answer": "NO"}
+{"id": "jun-petra-unknown", "source": "simulated", "parse": "CHECK_ORDER | Jun | mail | parcel | Petra | pay | bill | BEFORE", "answer": "UNKNOWN"}
+{"id": "wick-yes", "source": "simulated", "parse": "CHECK_ORDER | Wick | learn to swim | - | Wick | cross | Lake Ansel | BEFORE", "answer": "YES"}
+{"id": "wick-no", "source": "simulated", "parse": "CHECK_ORDER | Wick | learn to swim | - | Wick | cross | Lake Ansel | BEFORE", "answer": "NO"}
+{"id": "wick-unknown", "source": "simulated", "parse": "CHECK_ORDER | Wick | learn to swim | - | Wick | cross | Lake Ansel | BEFORE", "answer": "UNKNOWN"}
+{"id": "yara-yes", "source": "simulated", "parse": "CHECK_ORDER | Yara | meet | Colm | Yara | join | crew | BEFORE", "answer": "YES"}
+{"id": "yara-no", "source": "simulated", "parse": "CHECK_ORDER | Yara | meet | Colm | Yara | join | crew | BEFORE", "answer": "NO"}
+{"id": "yara-unknown", "source": "simulated", "parse": "CHECK_ORDER | Yara | meet | Colm | Yara | join | crew | BEFORE", "answer": "UNKNOWN"}
+{"id": "hesk-orla-yes", "source": "simulated", "parse": "CHECK_ORDER | Orla | water | garden | Hesk | cut | grass | AFTER", "answer": "YES"}
+{"id": "hesk-orla-no", "source": "simulated", "parse": "CHECK_ORDER | Orla | water | garden | Hesk | cut | grass | AFTER", "answer": "NO"}
+{"id": "hesk-orla-unknown", "source": "simulated", "parse": "CHECK_ORDER | Orla | water | garden | Hesk | cut | grass | AFTER", "answer": "UNKNOWN"}
+{"id": "lior-yes", "source": "simulated", "parse": "CHECK_ORDER | Lior | visit | tower | Lior | draw | map | BEFORE", "answer": "YES"}
+{"id": "lior-no", "source": "simulated", "parse": "CHECK_ORDER | Lior | visit | tower | Lior | draw | map | BEFORE", "answer": "NO"}
+{"id": "lior-unknown", "source": "simulated", "parse": "CHECK_ORDER | Lior | visit | tower | Lior | draw | map | BEFORE", "answer": "I cannot tell which came first."}
+{"id": "carrow-yes", "source": "simulated", "parse": "CHECK_ORDER | Edda | sell | The Quiet Hill | Edda | rent | studio | BEFORE", "answer": "YES"}
+{"id": "carrow-no", "source": "simulated", "parse": "CHECK_ORDER | Edda | sell | The Quiet Hill | Edda | rent | studio | BEFORE", "answer": "NO"}
+{"id": "carrow-unknown", "source": "simulated", "parse": "CHECK_ORDER | Edda | sell | The Quiet Hill | Edda | rent | studio | BEFORE", "answer": "UNKNOWN"}
+{"id": "intent-01", "source": "simulated", "parse": "REQUEST_ACTION | YOU | send | map | - | POSITIVE"}
+{"id": "intent-02", "source": "simulated", "parse": "CHECK_ACTION | YOU | send | map | - | POSITIVE", "answer": "UNKNOWN"}
+{"id": "intent-03", "source": "simulated", "parse": "CHECK_ACTION | YOU | close | window | - | POSITIVE"}
+{"id": "intent-04", "source": "simulated", "parse": "CHECK_ACTION | YOU | close | window | - | POSITIVE", "answer": "YES"}
+{"id": "intent-05", "source": "simulated", "parse": "REQUEST_ACTION | YOU | give | ticket | Rolf | POSITIVE"}
+{"id": "intent-06", "source": "simulated", "parse": "CHECK_ACTION | YOU | give | ticket | Rolf | POSITIVE", "answer": "NO"}
+{"id": "intent-07", "source": "simulated", "parse": "REQUEST_ACTION | YOU | wash | cups | - | POSITIVE"}
+{"id": "intent-08", "source": "simulated", "parse": "CHECK_ACTION | YOU | wash | cups | - | POSITIVE", "answer": "UNKNOWN"}
+{"id": "intent-09", "source": "simulated", "parse": "REQUEST_ACTION | YOU | move | ladder | - | NEGATIVE"}
+{"id": "intent-10", "source": "simulated", "parse": "CHECK_ACTION | YOU | move | ladder | - | POSITIVE", "answer": "NO"}
+{"id": "roles-01", "source": "simulated", "parse": "CHECK_ACTION | Jo | give | key | Lee | POSITIVE", "answer": "YES"}
+{"id": "roles-02", "source": "simulated", "parse": "CHECK_ACTION | Jo | give | key | Lee | POSITIVE", "answer": "NO"}
+{"id": "roles-03", "source": "simulated", "parse": "CHECK_ACTION | Marn | lend | coat | Tilda | POSITIVE", "answer": "YES"}
+{"id": "roles-04", "source": "simulated", "parse": "CHECK_ACTION | Osk | show | photo | Finn | POSITIVE", "answer": "UNKNOWN"}
+{"id": "roles-05", "source": "simulated", "parse": "CHECK_ACTION | Ines | sell | bike | Greta | POSITIVE", "answer": "NO"}
+{"id": "reference-01", "source": "simulated", "parse": "CHECK_ACTION | Nina | pack | cup | - | POSITIVE", "answer": "YES"}
+{"id": "reference-02", "source": "simulated", "parse": "CHECK_ACTION | he | sell | coin | - | POSITIVE", "answer": "NO"}
+{"id": "reference-03", "source": "simulated", "parse": "CHECK_ACTION | Vera | bake | pie | Stan | POSITIVE", "answer": "YES"}
+{"id": "reference-04", "source": "simulated", "parse": "CHECK_ACTION | Dov | return | drum | - | POSITIVE", "answer": "UNKNOWN"}
+{"id": "reference-05", "source": "simulated", "parse": "CHECK_ACTION | Teo | lose | letter | - | POSITIVE", "answer": "YES"}
+{"id": "negation-01", "source": "simulated", "parse": "CHECK_ACTION | Jo | close | gate | - | POSITIVE", "answer": "NO"}
+{"id": "negation-02", "source": "simulated", "parse": "CHECK_ACTION | Jo | close | gate | - | POSITIVE", "answer": "NO"}
+{"id": "negation-03", "source": "simulated", "parse": "CHECK_ACTION | Rhea | close | gate | - | NEGATIVE", "answer": "NO"}
+{"id": "negation-04", "source": "simulated", "parse": "CHECK_ACTION | Rhea | close | gate | - | NEGATIVE", "answer": "UNKNOWN"}
+{"id": "negation-05", "source": "simulated", "parse": "CHECK_ACTION | Kip | open | box | - | POSITIVE", "answer": "NO"}
+{"id": "negation-06", "source": "simulated", "parse": "CHECK_ACTION | Kip | open | box | - | POSITIVE", "answer": "UNKNOWN"}
+{"id": "negation-07", "source": "simulated", "parse": "CHECK_ACTION | Lutz | lock | shed | - | POSITIVE", "answer": "YES"}
+{"id": "negation-08", "source": "simulated", "parse": "CHECK_ACTION | Emil | give | book | Sana | POSITIVE", "answer": "NO"}
+{"id": "negation-09", "source": "simulated", "parse": "CHECK_ACTION | Tarek | break | bowl | - | POSITIVE", "answer": "NO"}
+{"id": "negation-10", "source": "simulated", "parse": "CHECK_ACTION | Tarek | break | bowl | - | NEGATIVE", "answer": "YES"}
+{"id": "ambiguity-01", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-02", "source": "simulated", "answer": "UNKNOWN"}
+{"id": "ambiguity-03", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-04", "source": "simulated", "answer": "maybe"}
+{"id": "ambiguity-05", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-06", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-07", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-08", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-09", "source": "simulated", "answer": "CLARIFY"}
+{"id": "ambiguity-10", "source": "simulated", "answer": "CLARIFY"}

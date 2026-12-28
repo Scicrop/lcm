@@ -6,7 +6,7 @@ Consider the question "Did Shakespeare write *Hamlet* before he wrote *Macbeth*?
 
 LCM is a research project to train a small English Transformer from scratch. We will score how well the model reads the question and how well it uses the facts in a short passage. A correct reading should still earn credit when the model lacks enough information to answer.
 
-**Project status:** Research design. The [six-week work plan](./Linguistic-Core-Model-Work-Plan.md) describes the proposed experiments. The examples below show expected behavior. Training and evaluation are still ahead.
+**Project status:** Research design. The [six-week work plan](./Linguistic-Core-Model-Work-Plan.md) describes the proposed experiments. The examples below show expected behavior. The M1 scorer runs on simulated predictions. Training and model evaluation are still ahead.
 
 ## One question, three possible answers
 
@@ -55,6 +55,21 @@ We will compare the decoder outputs on the same examples. This lets us test whet
 | Attention heads per layer | 4 | 8 |
 
 Both sizes share an English vocabulary of 8,192 word pieces. The local setup uses Python, PyTorch and two RTX 3070 GPUs with 8 GB each. We plan to run one experiment per GPU and measure memory use before full training.
+
+## Run the scorer
+
+The M1 scorer needs only a CPU and [uv](https://docs.astral.sh/uv/). It compares predictions with 100 draft cases and scores meaning and evidence separately.
+
+```bash
+uv sync --locked
+uv run pytest
+uv run lcm evaluate \
+  --cases benchmarks/m1/cases.jsonl \
+  --predictions benchmarks/m1/predictions.jsonl \
+  --output reports/m1.json
+```
+
+The supplied predictions are simulated and contain [known errors](./benchmarks/m1/README.md). The [evaluation contract](./docs/evaluation-contract.md) defines the file formats and labels.
 
 ## First milestones
 

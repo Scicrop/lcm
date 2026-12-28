@@ -1,0 +1,278 @@
+{
+  "source": "simulated",
+  "cases": 100,
+  "scores": {
+    "intent_accuracy": {
+      "count": 87,
+      "total": 90,
+      "rate": 0.9666666666666667
+    },
+    "meaning_accuracy": {
+      "count": 82,
+      "total": 90,
+      "rate": 0.9111111111111111
+    },
+    "answer_accuracy": {
+      "count": 88,
+      "total": 95,
+      "rate": 0.9263157894736842
+    },
+    "meaning_groups": {
+      "count": 16,
+      "total": 20,
+      "rate": 0.8
+    },
+    "evidence_groups": {
+      "count": 16,
+      "total": 20,
+      "rate": 0.8
+    },
+    "unsupported_answers": {
+      "count": 2,
+      "total": 26,
+      "rate": 0.07692307692307693
+    },
+    "unknown_answered_clarify": {
+      "count": 1,
+      "total": 26,
+      "rate": 0.038461538461538464
+    },
+    "clarify_answered_unknown": {
+      "count": 1,
+      "total": 10,
+      "rate": 0.1
+    }
+  },
+  "meaning_and_answer": {
+    "both_correct": 76,
+    "only_meaning_correct": 2,
+    "only_answer_correct": 4,
+    "both_wrong": 3
+  },
+  "by_skill": {
+    "ambiguity": {
+      "intent_accuracy": {
+        "count": 0,
+        "total": 0,
+        "rate": null
+      },
+      "meaning_accuracy": {
+        "count": 0,
+        "total": 0,
+        "rate": null
+      },
+      "answer_accuracy": {
+        "count": 8,
+        "total": 10,
+        "rate": 0.8
+      }
+    },
+    "intent": {
+      "intent_accuracy": {
+        "count": 9,
+        "total": 10,
+        "rate": 0.9
+      },
+      "meaning_accuracy": {
+        "count": 9,
+        "total": 10,
+        "rate": 0.9
+      },
+      "answer_accuracy": {
+        "count": 5,
+        "total": 5,
+        "rate": 1.0
+      }
+    },
+    "negation": {
+      "intent_accuracy": {
+        "count": 10,
+        "total": 10,
+        "rate": 1.0
+      },
+      "meaning_accuracy": {
+        "count": 9,
+        "total": 10,
+        "rate": 0.9
+      },
+      "answer_accuracy": {
+        "count": 9,
+        "total": 10,
+        "rate": 0.9
+      }
+    },
+    "reference": {
+      "intent_accuracy": {
+        "count": 5,
+        "total": 5,
+        "rate": 1.0
+      },
+      "meaning_accuracy": {
+        "count": 4,
+        "total": 5,
+        "rate": 0.8
+      },
+      "answer_accuracy": {
+        "count": 5,
+        "total": 5,
+        "rate": 1.0
+      }
+    },
+    "roles": {
+      "intent_accuracy": {
+        "count": 5,
+        "total": 5,
+        "rate": 1.0
+      },
+      "meaning_accuracy": {
+        "count": 4,
+        "total": 5,
+        "rate": 0.8
+      },
+      "answer_accuracy": {
+        "count": 5,
+        "total": 5,
+        "rate": 1.0
+      }
+    },
+    "time_order": {
+      "intent_accuracy": {
+        "count": 58,
+        "total": 60,
+        "rate": 0.9666666666666667
+      },
+      "meaning_accuracy": {
+        "count": 56,
+        "total": 60,
+        "rate": 0.9333333333333333
+      },
+      "answer_accuracy": {
+        "count": 56,
+        "total": 60,
+        "rate": 0.9333333333333333
+      }
+    }
+  },
+  "errors": [
+    {
+      "id": "ambiguity-02",
+      "skill": "ambiguity",
+      "task": "ANSWER",
+      "status": "wrong",
+      "expected": "CLARIFY",
+      "predicted": "UNKNOWN"
+    },
+    {
+      "id": "ambiguity-04",
+      "skill": "ambiguity",
+      "task": "ANSWER",
+      "status": "malformed",
+      "expected": "CLARIFY",
+      "predicted": "maybe"
+    },
+    {
+      "id": "intent-03",
+      "skill": "intent",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "REQUEST_ACTION | YOU | close | window | - | POSITIVE",
+      "predicted": "CHECK_ACTION | YOU | close | window | - | POSITIVE"
+    },
+    {
+      "id": "ivo-dema-yes",
+      "skill": "time_order",
+      "task": "PARSE",
+      "status": "malformed",
+      "expected": "CHECK_ORDER | Ivo | send | letter | Dema | leave | Varn | BEFORE",
+      "predicted": "CHECK_ORDER | Ivo | send | letter | Dema"
+    },
+    {
+      "id": "kessa-no",
+      "skill": "time_order",
+      "task": "PARSE",
+      "status": "missing",
+      "expected": "CHECK_ORDER | Kessa | finish | The Salt Road | Kessa | visit | Ombry | BEFORE",
+      "predicted": null
+    },
+    {
+      "id": "kessa-no",
+      "skill": "time_order",
+      "task": "ANSWER",
+      "status": "missing",
+      "expected": "NO",
+      "predicted": null
+    },
+    {
+      "id": "mira-unknown",
+      "skill": "time_order",
+      "task": "ANSWER",
+      "status": "wrong",
+      "expected": "UNKNOWN",
+      "predicted": "YES"
+    },
+    {
+      "id": "negation-02",
+      "skill": "negation",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "CHECK_ACTION | Jo | close | gate | - | NEGATIVE",
+      "predicted": "CHECK_ACTION | Jo | close | gate | - | POSITIVE"
+    },
+    {
+      "id": "negation-02",
+      "skill": "negation",
+      "task": "ANSWER",
+      "status": "wrong",
+      "expected": "YES",
+      "predicted": "NO"
+    },
+    {
+      "id": "reference-02",
+      "skill": "reference",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "CHECK_ACTION | Arlo | sell | coin | - | POSITIVE",
+      "predicted": "CHECK_ACTION | he | sell | coin | - | POSITIVE"
+    },
+    {
+      "id": "roles-01",
+      "skill": "roles",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "CHECK_ACTION | Lee | give | key | Jo | POSITIVE",
+      "predicted": "CHECK_ACTION | Jo | give | key | Lee | POSITIVE"
+    },
+    {
+      "id": "runa-unknown",
+      "skill": "time_order",
+      "task": "ANSWER",
+      "status": "wrong",
+      "expected": "UNKNOWN",
+      "predicted": "CLARIFY"
+    },
+    {
+      "id": "sela-orrin-unknown",
+      "skill": "time_order",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "CHECK_ORDER | Sela | open | shop | Orrin | close | mill | BEFORE",
+      "predicted": "CHECK_ORDER | Orrin | open | shop | Sela | close | mill | BEFORE"
+    },
+    {
+      "id": "sela-orrin-unknown",
+      "skill": "time_order",
+      "task": "ANSWER",
+      "status": "wrong",
+      "expected": "UNKNOWN",
+      "predicted": "NO"
+    },
+    {
+      "id": "tovin-no",
+      "skill": "time_order",
+      "task": "PARSE",
+      "status": "wrong",
+      "expected": "CHECK_ORDER | Tovin | paint | bridge | Tovin | repair | boat | BEFORE",
+      "predicted": "CHECK_ORDER | Tovin | paint | bridge | Tovin | repair | boat | AFTER"
+    }
+  ]
+}
