@@ -71,6 +71,8 @@ uv run lcm evaluate \
 
 The supplied predictions are simulated and contain [known errors](./benchmarks/m1/README.md). `uv run lcm baseline --cases FILE --output FILE` writes predictions from a keyword rule that reads only the question. Score a new dataset against it before drawing conclusions about intent. The [evaluation contract](./docs/evaluation-contract.md) defines the file formats and labels.
 
+`uv run lcm generate --seed 13 --output reports/m2` generates the M2 training and development cases and stops if the [split audit](./docs/data-splits.md) finds a leak. See [generation](./docs/generation.md).
+
 ## First milestones
 
 1. **Build the scoring tests.** Start with 100 reviewed examples. Verify that the scorer can recognize a correct interpretation even when the answer is wrong.

@@ -162,3 +162,34 @@ def test_case_ids_are_opaque_and_stable():
     ids = {render(EARLY, v).case.id for v in (Variant("exact", "exact"), Variant("morning", "morning"))}
     assert len(ids) == 2 and all("early" not in i for i in ids)
     assert render(EARLY, Variant("exact", "exact")).case.id == render(EARLY, Variant("exact", "exact")).case.id
+
+
+@pytest.mark.parametrize(
+    ("variant", "passage", "answer"),
+    [
+        (
+            Variant("exact", "later", pronoun=True),
+            "On Monday, Nila folded the cloth at 9 a.m. Later that day, she rang the bell.",
+            "YES",
+        ),
+        (
+            Variant("earlier", "unstated", second_mentioned_first=True),
+            "On Monday, Nila rang the bell. Earlier that day, Nila folded the cloth.",
+            "YES",
+        ),
+    ],
+)
+def test_connectives_decide_the_order(variant, passage, answer):
+    rendered = render(EARLY, variant).case
+    assert (rendered.passage, rendered.answer) == (passage, answer)
+    late = render(LATE, variant._replace(first_timing="unstated", second_timing="earlier", second_mentioned_first=False))
+    assert late.case.answer == "NO"
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [Variant("later", "exact"), Variant("exact", "earlier"), Variant("exact", "later", second_mentioned_first=True)],
+)
+def test_connectives_are_rejected_when_they_would_misstate_the_order(variant):
+    with pytest.raises(ValueError):
+        render(EARLY, variant)

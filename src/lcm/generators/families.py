@@ -15,7 +15,7 @@ from typing import Any, Literal, NamedTuple, get_args
 
 from lcm.evaluation.records import Case
 
-Timing = Literal["exact", "morning", "afternoon", "evening", "unstated"]
+Timing = Literal["exact", "morning", "afternoon", "evening", "unstated", "later", "earlier"]
 Wording = Literal["before", "prior to", "after"]
 Answer = Literal["YES", "NO", "UNKNOWN", "CLARIFY"]
 Window = tuple[float, float]
@@ -24,6 +24,8 @@ DAY = "Monday"
 PERIODS: dict[str, Window] = {"morning": (360, 720), "afternoon": (720, 1080), "evening": (1080, 1320)}
 WHOLE_DAY: Window = (0, 1440)
 UNBOUNDED: Window = (-math.inf, math.inf)
+# A connective places the later-mentioned event relative to the opening one, without a clock time.
+CONNECTIVES = {"later": "Later that day,", "earlier": "Earlier that day,"}
 
 
 class Person(NamedTuple):
@@ -108,8 +110,13 @@ def visible_window(event: Event, timing: Timing, opening: bool) -> Window:
     """Return the times the passage allows for an event.
 
     The opening sentence starts with "On Monday", so an event it mentions without a time still
-    happened that day. A later sentence without a time could describe any day.
+    happened that day. A later sentence without a time could describe any day. A connective gives
+    no window of its own: render() reads the order from it directly.
     """
+    if timing in CONNECTIVES:
+        if opening:
+            raise ValueError("a connective needs an earlier sentence to refer to")
+        return UNBOUNDED
     if timing == "exact":
         return (event.minute, event.minute + 1)
     if timing in PERIODS:
@@ -159,14 +166,18 @@ def render_passage(family: Family, variant: Variant) -> str:
         opening_time = f"in the {opening_timing}"
 
     later_time = ""
+    connective = CONNECTIVES.get(later_timing, "")
     if later_timing == "exact":
         later_time = f"at {_clock(later.minute)} that day"
     elif later_timing in PERIODS:
         later_time = f"that same {later_timing}" if later_timing == opening_timing else f"that {later_timing}"
 
-    subject = later.actor.pronoun.capitalize() if variant.pronoun else later.actor.name
+    subject = later.actor.pronoun if variant.pronoun else later.actor.name
+    if not connective:
+        subject = subject[0].upper() + subject[1:]
+    also = "" if later_time or connective else "also"
     first = _words(opening.actor.name, opening.verb.past, _object_phrase(opening.object), opening_time)
-    second = _words(subject, "" if later_time else "also", later.verb.past, _object_phrase(later.object), later_time)
+    second = _words(connective, subject, also, later.verb.past, _object_phrase(later.object), later_time)
     return f"On {DAY}, {_end(first)} {_end(second)}"
 
 
@@ -196,15 +207,24 @@ def render(family: Family, variant: Variant) -> Rendered:
         if not start <= event.minute < end:
             raise ValueError(f"the passage would misstate when the {event.verb.base} event happened")
     ambiguous = is_ambiguous(family, variant)
+    answer = derive_answer(first, second, ambiguous)
+    later_timing = variant.first_timing if variant.second_mentioned_first else variant.second_timing
+    if later_timing in CONNECTIVES:
+        # "Later" puts the event after the opening one, "earlier" before it. The hidden times only
+        # reject a connective that would misstate the order.
+        first_before = (later_timing == "later") != variant.second_mentioned_first
+        if first_before != (family.first.minute < family.second.minute):
+            raise ValueError("the connective would misstate the order of the events")
+        answer = "CLARIFY" if ambiguous else "YES" if first_before else "NO"
     question, meaning = render_question(family, variant)
-    key = json.dumps([family.id, variant]).encode()
+    key = json.dumps([family.id, family.first.minute, family.second.minute, variant]).encode()
     case = Case(
         id="c" + hashlib.sha256(key).hexdigest()[:12],
         skill="ambiguity" if ambiguous else "time_order",
         passage=render_passage(family, variant),
         question=question,
         meaning=None if ambiguous else meaning,
-        answer=derive_answer(first, second, ambiguous),
+        answer=answer,
     )
     manifest = {
         "case_id": case.id,
