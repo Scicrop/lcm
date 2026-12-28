@@ -57,6 +57,7 @@ def render(cases: list[Case], predictions: dict[str, Prediction], report: dict[s
     source = {
         "simulated": "SIMULATED PREDICTIONS (hand-written, not model output)",
         "model": "Model predictions",
+        "baseline": "BASELINE PREDICTIONS (keyword rule, not a model)",
         None: "No predictions",
     }[report["source"]]
     lines = [source, f"Cases: {report['cases']}", "", "Scores"]

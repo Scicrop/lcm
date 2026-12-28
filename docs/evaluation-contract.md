@@ -60,11 +60,15 @@ The scorer ignores case, extra spaces and one final period. It also accepts "I c
 | Field | Required | Content |
 |---|---|---|
 | `id` | Yes | ID of the case |
-| `source` | Yes | `simulated` or `model`, the same in the whole file |
+| `source` | Yes | `simulated`, `model` or `baseline`, the same in the whole file |
 | `parse` | No | Output of the `PARSE` run |
 | `answer` | No | Output of the `ANSWER` run |
 
 A missing or malformed output counts as an error on its task only. A malformed parse also fails the intent score. The tool stops with exit code 2 when it cannot match the file to the cases: invalid JSON, duplicate IDs, unknown IDs or an incomplete reference group. Low scores do not change the exit code.
+
+## Keyword baseline
+
+`lcm baseline --cases FILE --output FILE` writes predictions from a fixed keyword rule in `src/lcm/evaluation/baselines.py`. It reads only the question, guesses the intent from words such as "before" and "please", and fills the other fields with dummy values. It never answers. A dataset that lets this rule score well on intent cannot show understanding through intent alone.
 
 ## What stays separate
 

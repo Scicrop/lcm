@@ -69,7 +69,7 @@ uv run lcm evaluate \
   --output reports/m1.json
 ```
 
-The supplied predictions are simulated and contain [known errors](./benchmarks/m1/README.md). The [evaluation contract](./docs/evaluation-contract.md) defines the file formats and labels.
+The supplied predictions are simulated and contain [known errors](./benchmarks/m1/README.md). `uv run lcm baseline --cases FILE --output FILE` writes predictions from a keyword rule that reads only the question. Score a new dataset against it before drawing conclusions about intent. The [evaluation contract](./docs/evaluation-contract.md) defines the file formats and labels.
 
 ## First milestones
 

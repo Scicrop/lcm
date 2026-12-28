@@ -105,7 +105,7 @@ def test_invalid_case_files_are_rejected(tmp_path, rows, message):
         ([{"id": "yes", "source": "model"}] * 2, "duplicate id"),
         ([{"id": "other", "source": "model"}], "unknown ids other"),
         ([{"id": "yes"}], "source"),
-        ([{"id": "yes", "source": "model"}, {"id": "no", "source": "simulated"}], "cannot be mixed"),
+        ([{"id": "yes", "source": "model"}, {"id": "no", "source": "simulated"}], "different sources"),
     ],
 )
 def test_invalid_prediction_files_are_rejected(tmp_path, rows, message):

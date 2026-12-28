@@ -6,6 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from lcm.evaluation.baselines import keyword_predictions
 from lcm.evaluation.records import InputError, load_cases, load_predictions
 from lcm.evaluation.report import render
 from lcm.evaluation.scoring import evaluate
@@ -21,6 +22,13 @@ def _evaluate(args: argparse.Namespace) -> None:
     print(f"\nReport written to {args.output}")
 
 
+def _baseline(args: argparse.Namespace) -> None:
+    predictions = keyword_predictions(load_cases(args.cases))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text("".join(p.model_dump_json(exclude_none=True) + "\n" for p in predictions), encoding="utf-8")
+    print(f"Wrote {len(predictions)} keyword-rule predictions to {args.output}")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lcm", description="Linguistic Core Model tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -29,6 +37,10 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--predictions", type=Path, required=True, help="predictions (JSONL)")
     command.add_argument("--output", type=Path, required=True, help="JSON report to write")
     command.set_defaults(run=_evaluate)
+    command = commands.add_parser("baseline", help="write keyword-rule predictions that read only the question")
+    command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")
+    command.add_argument("--output", type=Path, required=True, help="predictions to write (JSONL)")
+    command.set_defaults(run=_baseline)
     return parser
 
 

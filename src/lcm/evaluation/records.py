@@ -49,7 +49,7 @@ class Case(_Record):
 class Prediction(_Record):
     """System output. Outputs stay untyped so a malformed one is scored, not rejected."""
 
-    source: Literal["simulated", "model"]
+    source: Literal["simulated", "model", "baseline"]
     parse: Any = None
     answer: Any = None
 
@@ -116,5 +116,5 @@ def load_predictions(path: Path, cases: list[Case]) -> dict[str, Prediction]:
     if unknown:
         raise InputError(f"{path}: unknown ids {', '.join(unknown)}")
     if len({record.source for record in predictions.values()}) > 1:
-        raise InputError(f"{path}: simulated and model predictions cannot be mixed")
+        raise InputError(f"{path}: predictions from different sources cannot be mixed")
     return predictions
