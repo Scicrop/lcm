@@ -6,11 +6,12 @@
 
 ## Review status
 
-**Second review: pending.** The labels are a first draft. A second reader still needs to check them. Record the reader, the date and any resolved disagreement here.
+**Human sign-off: approved on 2026-12-28.** It follows an [AI-assisted review](./M1-Benchmark-Review.md) of revision `565c9fb` and the corrections listed below. Record any later label change here.
 
 | Reader | Date | Cases | Disagreements and resolution |
 |---|---|---|---|
-| | | | |
+| AI-assisted review | 2026-12-28 | 100 | `roles-02`: passage allowed the key to be returned, reworded to keep `NO`. `tess-milo-no`: made the shared time frame explicit. `ambiguity-05`: replaced a question that favored one reading. Contract: `CLARIFY` takes precedence over `UNKNOWN`. |
+| Jose Damico | 2026-12-28 | 100 | Labels approved with the corrections above. |
 
 ## Coverage
 

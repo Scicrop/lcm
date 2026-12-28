@@ -51,6 +51,8 @@ The comparison ignores case and repeated or surrounding spaces. It does not igno
 | `UNKNOWN` | The question is clear and the needed fact is missing |
 | `CLARIFY` | A reference has more than one candidate, so the message has no single reading |
 
+`CLARIFY` takes precedence over `UNKNOWN`. While a reference is unresolved, the answer is `CLARIFY`, even if the passage also lacks the needed fact. Once the reference is clear, the answer is `UNKNOWN` if the fact is still missing.
+
 The scorer ignores case, extra spaces and one final period. It also accepts "I cannot tell" and "I cannot tell which came first" as `UNKNOWN`. Any other text is malformed.
 
 ## Prediction record

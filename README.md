@@ -58,7 +58,7 @@ Both sizes share an English vocabulary of 8,192 word pieces. The local setup use
 
 ## Run the scorer
 
-The M1 scorer needs only a CPU and [uv](https://docs.astral.sh/uv/). It compares predictions with 100 draft cases and scores meaning and evidence separately.
+The M1 scorer needs only a CPU and [uv](https://docs.astral.sh/uv/). It compares predictions with 100 reviewed cases and scores meaning and evidence separately.
 
 ```bash
 uv sync --locked
