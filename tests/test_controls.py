@@ -14,6 +14,7 @@ from lcm.evaluation.scoring import evaluate
 ROOT = Path(__file__).parents[1]
 CONTROLS = ROOT / "M2-Development-Controls.jsonl"
 M1_CASES = ROOT / "benchmarks" / "m1" / "cases.jsonl"
+SECOND_WRITER = ROOT / "benchmarks" / "m2" / "second-writer.jsonl"
 
 
 def labels_as_predictions(cases, **changes):
@@ -52,7 +53,7 @@ def test_labels_as_predictions_score_perfectly():
 
 @pytest.mark.parametrize(
     ("path", "intent", "meaning"),
-    [(M1_CASES, (90, 90), (0, 90)), (CONTROLS, (7, 11), (0, 11))],
+    [(M1_CASES, (90, 90), (0, 90)), (CONTROLS, (7, 11), (0, 11)), (SECOND_WRITER, (18, 22), (0, 22))],
 )
 def test_keyword_baseline_scores(path, intent, meaning):
     cases = load_cases(path)
@@ -73,6 +74,32 @@ def test_keyword_baseline_fails_on_the_paraphrases():
     prior_to = {c.id for c in group_cases(cases)["ga462"]}
     assert missed == prior_to | {"c74e738d3"}
     assert next(c for c in cases if c.id == "c74e738d3").question == "Mail the letter to Davi, please."
+
+
+def test_second_writer_cases_are_pinned():
+    cases = load_cases(SECOND_WRITER)
+    assert len(cases) == 24
+    assert Counter(c.skill for c in cases) == {
+        "time_order": 12,
+        "intent": 3,
+        "roles": 3,
+        "reference": 2,
+        "negation": 2,
+        "ambiguity": 2,
+    }
+    assert sorted(group_cases(cases)) == ["w2-a", "w2-b", "w2-c", "w2-d"]
+    assert evaluate(cases, labels_as_predictions(cases))["errors"] == []
+
+
+def test_keyword_baseline_misses_on_the_second_writer():
+    cases = load_cases(SECOND_WRITER)
+    predictions = {p.id: p for p in keyword_predictions(cases)}
+    missed = {
+        c.id
+        for c in cases
+        if c.meaning is not None and predictions[c.id].parse.split(" |")[0] != c.meaning.split(" |")[0]
+    }
+    assert missed == {"w2-01", "w2-02", "w2-03", "w2-13"}
 
 
 def test_wrong_object_affects_parse_only():
