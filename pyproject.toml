@@ -5,7 +5,10 @@ description = "Linguistic Core Model: evaluation of question meaning and evidenc
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["pydantic>=2.7"]
+dependencies = [
+    "pydantic>=2.7",
+    "tokenizers>=0.21,<1",
+]
 
 [project.scripts]
 lcm = "lcm.cli.main:main"

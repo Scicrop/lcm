@@ -73,6 +73,8 @@ The supplied predictions are simulated and contain [known errors](./benchmarks/m
 
 `uv run lcm generate --seed 13 --output reports/m2` generates the M2 training and development cases and stops if the [split audit](./docs/data-splits.md) finds a leak. See [generation](./docs/generation.md).
 
+`uv run lcm corpus --output data/corpus` fetches the restoration stories, and `uv run lcm tokenizer --corpus data/corpus --cases reports/m2 --output data/tokenizer` trains the tokenizer on training text only. See [corpus and tokenizer](./docs/tokenizer.md).
+
 ## First milestones
 
 1. **Build the scoring tests.** Start with 100 reviewed examples. Verify that the scorer can recognize a correct interpretation even when the answer is wrong.
