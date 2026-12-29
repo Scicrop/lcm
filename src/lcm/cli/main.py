@@ -7,13 +7,32 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from tokenizers import Tokenizer
+
 from lcm.datasets.corpus import FILES, build_corpus, fetch_prefix, load_documents, write_corpus
-from lcm.datasets.splits import SplitError, assert_clean
+from lcm.datasets.package import (
+    BUDGET,
+    MEMORIZATION,
+    SHARES,
+    case_examples,
+    count_tokens,
+    leaks,
+    memorization_set,
+    mix_plan,
+    mix_stream,
+    restoration_examples,
+    sample_batches,
+    shared_inputs,
+    text_key,
+    unseen_target_tokens,
+    within_limits,
+)
+from lcm.datasets.splits import SplitError, assert_clean, audit
 from lcm.evaluation.baselines import keyword_predictions
-from lcm.evaluation.records import InputError, load_cases, load_predictions
+from lcm.evaluation.records import Case, InputError, Prediction, load_cases, load_predictions
 from lcm.evaluation.report import render
 from lcm.evaluation.scoring import evaluate
-from lcm.generators.generator import audit_generated, generate, write_generated
+from lcm.generators.generator import RESERVED, audit_generated, generate, write_generated
 from lcm.generators.vocabulary import NAMES, RESERVED_PHRASES
 from lcm.tokenizer.bpe import (
     SPECIAL_TOKENS,
@@ -25,6 +44,7 @@ from lcm.tokenizer.bpe import (
     train_tokenizer,
 )
 
+M1 = Path("benchmarks/m1")
 PROTECTED = (
     Path("benchmarks/m1/cases.jsonl"),
     Path("M2-Development-Controls.jsonl"),
@@ -109,6 +129,134 @@ def _train_tokenizer(args: argparse.Namespace) -> None:
     print(f"Tokenizer and manifest written to {args.output}")
 
 
+def _write_jsonl(rows: Sequence[dict], path: Path) -> None:
+    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+
+
+def _scores(cases: list[Case], predictions: list[Prediction]) -> dict:
+    scores = evaluate(cases, {p.id: p for p in predictions})["scores"]
+    return {name: scores[name] for name in ("intent_accuracy", "meaning_accuracy", "answer_accuracy")}
+
+
+def _cpu_checks(splits: dict[str, list[Case]], protected: dict[str, list[Case]]) -> tuple[dict, list[str]]:
+    """Rerun the M1 benchmark, score copies of the reference labels and the keyword rule."""
+    m1_cases = load_cases(M1 / "cases.jsonl")
+    m1_report = evaluate(m1_cases, load_predictions(M1 / "predictions.jsonl", m1_cases))
+    expected = json.loads((M1 / "expected_report.json").read_text(encoding="utf-8"))
+    failures = [] if m1_report == expected else ["M1 report differs from benchmarks/m1/expected_report.json"]
+    copies, keyword = {}, {}
+    for name, cases in {**splits, **protected}.items():
+        copied = [Prediction(id=c.id, source="simulated", parse=c.meaning, answer=c.answer) for c in cases]
+        copies[name] = _scores(cases, copied)
+        failures += [
+            f"{name}: reference copy scores {metric['count']}/{metric['total']} on {key}"
+            for key, metric in copies[name].items()
+            if metric["count"] != metric["total"]
+        ]
+        keyword[name] = _scores(cases, keyword_predictions(cases))
+    report = {"m1_matches_expected": m1_report == expected, "reference_copies": copies, "keyword_rule": keyword}
+    return report, failures
+
+
+def _package(args: argparse.Namespace) -> None:
+    tokenizer = Tokenizer.from_file(str(args.tokenizer / "tokenizer.json"))
+    case_files = {split: sorted(args.cases.glob(f"{split}-*.jsonl")) for split in ("train", "dev")}
+    if not case_files["train"]:
+        raise InputError(f"no train-*.jsonl files in {args.cases}")
+    cases = {split: [c for path in paths for c in load_cases(path)] for split, paths in case_files.items()}
+    families = {
+        row["case_id"]: row["family_id"]
+        for path in sorted((args.cases / "manifests").glob("*.jsonl"))
+        for row in map(json.loads, path.read_text(encoding="utf-8").splitlines())
+    }
+    protected = {str(path): load_cases(path) for path in args.protected}
+    case_audit = audit(cases, families, [c for rows in protected.values() for c in rows], RESERVED)
+
+    dropped: dict[str, dict[str, int]] = {}
+    examples: dict[str, list[dict]] = {}
+    for split in ("train", "dev"):
+        documents = load_documents(args.corpus / f"{split}.jsonl")
+        built = count_tokens(restoration_examples(documents, tokenizer, args.seed) + case_examples(cases[split]), tokenizer)
+        kept = [e for e in built if within_limits(e) or e["task"] != "RESTORE"]
+        dropped[split] = {"restoration_over_limit": len(built) - len(kept)}
+        if split == "dev":
+            train_texts = {text_key(e) for e in examples["train"]}
+            examples[split] = [e for e in kept if e["task"] != "RESTORE" or text_key(e) not in train_texts]
+            dropped[split]["restoration_seen_in_train"] = len(kept) - len(examples[split])
+        else:
+            examples[split] = kept
+
+    by_id = {c.id: c for rows in cases.values() for c in rows}
+    checks, failures = _cpu_checks(cases, protected)
+    over = [f"{e['id']}: {e['tokens']} tokens" for rows in examples.values() for e in rows if not within_limits(e)]
+    leaked = leaks([e for rows in examples.values() for e in rows], by_id)
+    shared = shared_inputs(examples)
+    empty = [f"{split}: no {task} examples" for split, rows in examples.items() for task in SHARES if not any(e["task"] == task for e in rows)]
+    memorization = memorization_set(examples["train"], args.seed)
+    picked = {task: sum(e["task"] == task for e in memorization) for task in MEMORIZATION}
+    short = [] if picked == MEMORIZATION else [f"memorization set has {picked}, needs {MEMORIZATION}"]
+    forbidden = case_audit["forbidden"] + [f"over limit {x}" for x in over] + leaked + shared + failures + empty + short
+
+    stream = mix_stream(examples["train"], args.seed)
+    outputs = {
+        "train.jsonl": examples["train"],
+        "dev.jsonl": examples["dev"],
+        "memorization.jsonl": memorization,
+    }
+    args.output.mkdir(parents=True, exist_ok=True)
+    for name, rows in outputs.items():
+        _write_jsonl(rows, args.output / name)
+    (args.output / "samples.json").write_text(
+        json.dumps(sample_batches(stream, tokenizer), indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    tokenizer.save(str(args.output / "tokenizer.json"))
+    counts = {
+        split: {
+            task: {"examples": len(rows), "input_tokens": sum(e["tokens"][0] for e in rows), "target_tokens": sum(e["tokens"][1] for e in rows)}
+            for task, rows in {t: [e for e in examples[split] if e["task"] == t] for t in ("RESTORE", "PARSE", "ANSWER")}.items()
+        }
+        for split in examples
+    }
+    inputs = [
+        args.corpus / "train.jsonl",
+        args.corpus / "dev.jsonl",
+        args.tokenizer / "tokenizer.json",
+        *case_files["train"],
+        *case_files["dev"],
+        *args.protected,
+    ]
+    manifest = {
+        "seed": args.seed,
+        "inputs": [{"path": str(path), "sha256": _sha256(path)} for path in inputs],
+        "corpus_source": json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))["source"],
+        "counts": counts,
+        "dropped": dropped,
+        "repeated_texts": {
+            split: len(rows) - len({text_key(e) for e in rows}) for split, rows in examples.items()
+        },
+        "mix": mix_plan(examples["train"], args.budget),
+        "memorization": [e["id"] for e in memorization],
+        "unseen_target_tokens": {"dev": unseen_target_tokens(examples["train"], examples["dev"], tokenizer)},
+        "case_audit": case_audit,
+        "checks": checks,
+        "forbidden": forbidden,
+        "outputs": {
+            name: _sha256(args.output / name)
+            for name in ("train.jsonl", "dev.jsonl", "memorization.jsonl", "samples.json", "tokenizer.json")
+        },
+    }
+    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    for split, by_task in counts.items():
+        print(f"{split}: " + ", ".join(f"{task} {row['examples']}" for task, row in by_task.items()))
+    for task, row in manifest["mix"]["tasks"].items():
+        print(
+            f"mix {task}: {row['stored_examples']} examples, {row['tokens_per_pass']} tokens per pass, "
+            f"{row['passes']} passes, {row['target_share']:.1%} of target tokens"
+        )
+    assert_clean(manifest)
+    print(f"Checks clean. Package written to {args.output}")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lcm", description="Linguistic Core Model tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -143,6 +291,18 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--output", type=Path, required=True, help="directory to write")
     command.add_argument("--vocab-size", type=int, default=VOCAB_SIZE, help="vocabulary size, special tokens included")
     command.set_defaults(run=_train_tokenizer)
+
+    command = commands.add_parser("package", help="build the M3 data package and run the CPU checks")
+    command.add_argument("--corpus", type=Path, required=True, help="directory written by lcm corpus")
+    command.add_argument("--cases", type=Path, required=True, help="directory written by lcm generate")
+    command.add_argument("--tokenizer", type=Path, required=True, help="directory written by lcm tokenizer")
+    command.add_argument("--output", type=Path, required=True, help="directory to write")
+    command.add_argument("--seed", type=int, required=True, help="seed for masks, the mix order and the memorization set")
+    command.add_argument("--budget", type=int, default=BUDGET, help="processed tokens per run, for the mix plan")
+    command.add_argument(
+        "--protected", type=Path, nargs="+", default=PROTECTED, help="development cases to keep out of training"
+    )
+    command.set_defaults(run=_package)
     return parser
 
 
