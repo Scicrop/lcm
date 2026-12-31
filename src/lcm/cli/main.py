@@ -45,6 +45,7 @@ from lcm.tokenizer.bpe import (
 )
 
 M1 = Path("benchmarks/m1")
+FROZEN_DEV = Path("benchmarks/m2/dev-frozen.json")
 PROTECTED = (
     Path("benchmarks/m1/cases.jsonl"),
     Path("M2-Development-Controls.jsonl"),
@@ -191,11 +192,14 @@ def _package(args: argparse.Namespace) -> None:
     over = [f"{e['id']}: {e['tokens']} tokens" for rows in examples.values() for e in rows if not within_limits(e)]
     leaked = leaks([e for rows in examples.values() for e in rows], by_id)
     shared = shared_inputs(examples)
+    frozen = json.loads(args.frozen.read_text(encoding="utf-8"))["files"]
+    actual = {path.name: _sha256(path) for path in case_files["dev"]}
+    changed = [f"dev case file {name} differs from {args.frozen}" for name in sorted(frozen.keys() | actual.keys()) if frozen.get(name) != actual.get(name)]
     empty = [f"{split}: no {task} examples" for split, rows in examples.items() for task in SHARES if not any(e["task"] == task for e in rows)]
     memorization = memorization_set(examples["train"], args.seed)
     picked = {task: sum(e["task"] == task for e in memorization) for task in MEMORIZATION}
     short = [] if picked == MEMORIZATION else [f"memorization set has {picked}, needs {MEMORIZATION}"]
-    forbidden = case_audit["forbidden"] + [f"over limit {x}" for x in over] + leaked + shared + failures + empty + short
+    forbidden = case_audit["forbidden"] + changed + [f"over limit {x}" for x in over] + leaked + shared + failures + empty + short
 
     stream = mix_stream(examples["train"], args.seed)
     outputs = {
@@ -224,6 +228,7 @@ def _package(args: argparse.Namespace) -> None:
         *case_files["train"],
         *case_files["dev"],
         *args.protected,
+        args.frozen,
     ]
     manifest = {
         "seed": args.seed,
@@ -301,6 +306,9 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--budget", type=int, default=BUDGET, help="processed tokens per run, for the mix plan")
     command.add_argument(
         "--protected", type=Path, nargs="+", default=PROTECTED, help="development cases to keep out of training"
+    )
+    command.add_argument(
+        "--frozen", type=Path, default=FROZEN_DEV, help="hashes of the dev case files, as written by lcm generate"
     )
     command.set_defaults(run=_package)
     return parser

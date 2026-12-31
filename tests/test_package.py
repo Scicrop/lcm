@@ -138,7 +138,8 @@ def build_inputs(tmp_path, small):
     write_generated(small, tmp_path / "cases")
     paths = ["--corpus", str(tmp_path / "corpus"), "--cases", str(tmp_path / "cases")]
     assert main(["tokenizer", *paths, "--output", str(tmp_path / "tok"), "--vocab-size", "700"]) == 0
-    return [*paths, "--tokenizer", str(tmp_path / "tok"), "--seed", "13"]
+    frozen = ["--frozen", str(tmp_path / "cases" / "dev-frozen.json")]
+    return [*paths, "--tokenizer", str(tmp_path / "tok"), "--seed", "13", *frozen]
 
 
 def test_package_command_is_repeatable(tmp_path, small, capsys):
@@ -170,15 +171,14 @@ def test_package_command_fails_on_a_protected_case(tmp_path, small):
 
 
 def test_memorization_set_covers_every_label_and_intent(tokenizer, small):
+    """A rare label is taken whole; here every label has enough examples to be balanced."""
     examples = restoration_examples([{"id": f"s-{n}", "text": t} for n, t in enumerate(STORIES)], tokenizer, 13)
     examples += case_examples(train_cases(small))
     chosen = memorization_set(examples, seed=13)
     answers = Counter(e["target"] for e in chosen if e["task"] == "ANSWER")
     intents = Counter(e["target"].split(" | ")[0] for e in chosen if e["task"] == "PARSE")
-    available = sum(e["target"] == "CLARIFY" for e in examples)
-    assert available < 8 and answers["CLARIFY"] == available  # a rare label is taken whole
-    rest = [count for label, count in answers.items() if label != "CLARIFY"]
-    assert len(rest) == 3 and max(rest) - min(rest) <= 1
+    assert set(answers) == {"YES", "NO", "UNKNOWN", "CLARIFY"}
+    assert max(answers.values()) - min(answers.values()) <= 1
     assert set(intents) == {"CHECK_ORDER", "CHECK_ACTION", "REQUEST_ACTION"}
 
 

@@ -43,28 +43,29 @@ The manifest separates stored examples, distinct texts (with hidden phrases put 
 
 | Task | Stored examples | Distinct texts | Tokens per pass | Planned tokens | Passes | Share of target tokens |
 |---|---:|---:|---:|---:|---:|---:|
-| RESTORE | 83,535 | 83,526 | 13,796,361 | 12,000,000 | 0.87 | 32.7% |
-| PARSE | 960 | 950 | 42,173 | 9,000,000 | 213.41 | 57.1% |
-| ANSWER | 920 | 910 | 28,448 | 9,000,000 | 316.37 | 10.2% |
+| RESTORE | 83,537 | 83,528 | 13,796,358 | 12,000,000 | 0.87 | 31.9% |
+| PARSE | 1,200 | 1,200 | 49,960 | 9,000,000 | 180.14 | 57.4% |
+| ANSWER | 1,200 | 1,200 | 34,225 | 9,000,000 | 262.97 | 10.7% |
 
-The generated cases are small, so the model sees each one more than 200 times. More families lower the number of passes without changing the mix, but they do not remove the shortcuts the cases still allow; that is a generator change. PARSE gets more than half of the target positions and ANSWER a tenth, so log the loss and accuracy of each task separately in M3.
+The generated cases are small, so the model sees each one more than 150 times. More families lower the number of passes without changing the mix or the frozen dev set. PARSE gets more than half of the target positions and ANSWER a tenth, so log the loss and accuracy of each task separately in M3.
 
 `train.jsonl` lists all restoration examples first. Train with the order from `mix_stream`, never by reading the file from the top.
 
-`unseen_target_tokens` lists the tokens of dev PARSE and ANSWER targets that no training target contains, with the number of examples that need each one. On the first run it is the token `da` of the dev name Hedda, in 27 of 240 dev PARSE targets. Report that slice separately in M3.
+`unseen_target_tokens` lists the tokens of dev PARSE and ANSWER targets that no training target contains, with the number of examples that need each one. On the first run it is the token `da` of the dev name Hedda, in 33 of 300 dev PARSE targets. Report that slice separately in M3.
 
 ## Checks
 
 The build writes the manifest, then exits with code 2 if `forbidden` is not empty. A loader must refuse a package whose manifest lists failures. It checks:
 
 - Train and dev each have RESTORE, PARSE and ANSWER examples, and the memorization set has exactly 40, 30 and 30.
-- The split audit of the cases again, with the protected development files and the reserved test names and phrases.
+- The split audit of the cases again, with the protected development files and the reserved names, phrases and verb and object pairs.
+- The dev case files match the hashes in `--frozen`, by default `benchmarks/m2/dev-frozen.json`.
 - Every case example fits 256 input and 64 target tokens. A restoration passage over the limit is dropped and counted (1 in train and 1 in dev on the first run).
 - No input shows its case ID, group ID or meaning label. Every restoration input has one `<MASK>` per target phrase.
 - No text is shared between train and dev, with hidden phrases put back. Dev passages identical to a training passage are dropped and counted (3 on the first run).
 - The M1 benchmark still gives `benchmarks/m1/expected_report.json`.
 - Copies of the reference labels score 100% on the train, dev and protected cases. This checks the software, not the English.
 
-The keyword rule is scored again on the same files for reference. Its intent scores are 907/960 on train, 233/240 on dev, 90/90 on M1, 7/11 on the controls and 18/22 on the second writer. Its meaning score is 0 on all of them.
+The keyword rule is scored again on the same files for reference. Its intent scores are 1,156/1,200 on train, 289/300 on dev, 90/90 on M1, 7/11 on the controls and 18/22 on the second writer. Its meaning score is 0 on all of them.
 
 The tests build a package from a few short stories written in the tests, so CI never downloads the corpus.

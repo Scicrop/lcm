@@ -1,6 +1,7 @@
 """Generate training and development cases from event families.
 
-Families are assigned to splits first. Names come from the pool of the family's split, so no name
+Families are assigned to splits first, and only the first families of a track can go to dev, so
+generating more families never changes dev. Names come from the pool of the family's split, so no name
 crosses splits. Every family draws from its own random generator, seeded by the run seed and the
 family ID, so its cases depend only on the seed, its ID and its split.
 
@@ -18,21 +19,28 @@ from typing import Any, NamedTuple
 
 from lcm.datasets.splits import Reserved, assign_splits, audit, shuffled
 from lcm.evaluation.records import Case
-from lcm.generators.families import CONNECTIVES, Event, Family, Person, Rendered, Variant, render, variants, write
+from lcm.generators.families import CONNECTIVES, Event, Family, Person, Rendered, Variant, Verb, render, variants, write
 from lcm.generators.vocabulary import (
     ACTIONS,
     NAMES,
     NEGATIVE_REQUESTS,
     REQUESTS,
+    RESERVED_PAIRS,
     RESERVED_PHRASES,
     TRANSFERS,
-    Action,
     Transfer,
 )
 
 FRACTIONS = {"train": 0.8, "dev": 0.2}
 TRACKS = ("temporal", "actions")
-RESERVED = Reserved(names=frozenset(person.name for person in NAMES["test"]), phrases=RESERVED_PHRASES)
+RESERVED = Reserved(
+    names=frozenset(person.name for person in NAMES["test"]),
+    phrases=RESERVED_PHRASES,
+    pairs=RESERVED_PAIRS["dev"] | RESERVED_PAIRS["test"],
+)
+# Only the first families of each track can go to dev. Adding families adds training families and
+# leaves dev unchanged.
+DEV_POOL = {"temporal": 100, "actions": 50}
 MINUTES = range(360, 1320, 30)  # hidden times between 6 a.m. and 9:30 p.m.
 SAME_ACTOR_SHARE = 0.6
 
@@ -48,8 +56,10 @@ class ActionFamily(NamedTuple):
     id: str
     actor: Person
     other: Person  # same pronoun as the actor, for ambiguous references
+    contrast: Person  # the other pronoun, so mentioning them leaves the pronoun clear
     bystander: Person
-    action: Action
+    verb: Verb
+    objects: tuple[str, str]  # two objects the verb takes, for matched referents
     transfer: Transfer
 
 
@@ -62,8 +72,10 @@ def _with_group(rendered: Rendered, group_id: str) -> Rendered:
     return Rendered(case, {**rendered.manifest, "case_id": case.id, "group_id": group_id})
 
 
-def temporal_family(family_id: str, names: Sequence[Person], rng: random.Random) -> Family:
-    first, second = rng.sample(ACTIONS, 2)
+def temporal_family(family_id: str, split: str, rng: random.Random) -> Family:
+    names = NAMES[split]
+    first = rng.choice(ACTIONS[split])
+    second = rng.choice([a for a in ACTIONS[split] if a.verb != first.verb and a.object != first.object])
     actor = rng.choice(names)
     other = actor if rng.random() < SAME_ACTOR_SHARE else rng.choice([p for p in names if p != actor])
     early, late = sorted(rng.sample(MINUTES, 2))
@@ -128,27 +140,40 @@ def temporal_cases(family: Family, rng: random.Random) -> list[Rendered]:
     return rows
 
 
-def action_family(family_id: str, names: Sequence[Person], rng: random.Random) -> ActionFamily:
+def action_family(family_id: str, split: str, rng: random.Random) -> ActionFamily:
+    names = NAMES[split]
     actor = rng.choice(names)
     other = rng.choice([p for p in names if p != actor and p.pronoun == actor.pronoun])
-    bystander = rng.choice([p for p in names if p not in (actor, other)])
-    return ActionFamily(family_id, actor, other, bystander, rng.choice(ACTIONS), rng.choice(TRANSFERS))
+    contrast = rng.choice([p for p in names if p.pronoun != actor.pronoun])
+    bystander = rng.choice([p for p in names if p not in (actor, other, contrast)])
+    verb = rng.choice(sorted({action.verb for action in ACTIONS[split]}))
+    objects = rng.sample(sorted(a.object for a in ACTIONS[split] if a.verb == verb), 2)
+    return ActionFamily(family_id, actor, other, contrast, bystander, verb, tuple(objects), rng.choice(TRANSFERS[split]))
 
 
 def _sentence(text: str) -> str:
     return text[0].upper() + text[1:]
 
 
+GROUPS = ("roles", "reference-first", "reference-second", "pronoun", "negation")
+
+
 def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
-    """Three intent cases, a group each for roles, reference and negation, and one ambiguous case."""
-    a, b, d = family.actor.name, family.other.name, family.bystander.name
+    """Three intent cases, five question groups and two ambiguous cases.
+
+    The two reference groups ask the same "Did she fix it?" about passages that differ only in the
+    object, so the verb cannot give the object away. Each ambiguous case shares its question with a
+    group of the family, so the question alone cannot tell CLARIFY from YES, NO or UNKNOWN.
+    """
+    a, b, c, d = family.actor.name, family.other.name, family.contrast.name, family.bystander.name
     she = family.actor.pronoun
-    verb, item = family.action
+    verb = family.verb
+    first, second = family.objects
     give, participle, gift = family.transfer
     rows: list[Rendered] = []
 
     def add(kind: str, skill: str, passage: str | None, question: str, meaning: str | None, answer: str | None) -> None:
-        group_id = "g" + _hash(family.id, kind) if kind in ("roles", "reference", "negation") else None
+        group_id = "g" + _hash(family.id, kind) if kind in GROUPS else None
         case = Case(
             id="c" + _hash(family.id, kind, answer),
             group_id=group_id,
@@ -162,10 +187,29 @@ def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
         rows.append(Rendered(case, manifest))
 
     pick = rng.choice
-    did = f"{verb.past} the {item}"
-    did_not = (f"{a} did not {verb.base} the {item}.", f"{a} never {did}.")
-    unclear = (f"{a} looked at the {item}.", f"{a} wanted to {verb.base} the {item}.", f"{a} asked about the {item}.")
-    check = f"CHECK_ACTION | {a} | {verb.base} | {item} | - |"
+
+    def with_someone(person: str, item: str) -> tuple[str, ...]:
+        """Two people near an object. With the actor's pronoun the passage is ambiguous; with the
+        other pronoun it is not, so only the pronoun of the second name tells them apart."""
+        return (
+            f"{a} and {person} looked at the {item}.",
+            f"{a} and {person} asked about the {item}.",
+            f"{a} met {person} near the {item}.",
+            f"{a} talked to {person} about the {item}.",
+        )
+
+    def evidence(item: str) -> dict[str, tuple[str, ...]]:
+        """Passages about the actor and one object. The other-pronoun person never makes "she"
+        ambiguous."""
+        did = f"{verb.past} the {item}"
+        return {
+            "YES": (f"{a} {did}.", f"{a} {did} that morning.", f"{a} {did} while {c} watched."),
+            "NO": (f"{a} did not {verb.base} the {item}.", f"{a} never {did}.", f"{c} {did}, but {a} did not."),
+            "UNKNOWN": (f"{a} looked at the {item}.", f"{a} wanted to {verb.base} the {item}.", *with_someone(c, item)),
+        }
+
+    def check(item: str, polarity: str = "POSITIVE") -> str:
+        return f"CHECK_ACTION | {a} | {verb.base} | {item} | - | {polarity}"
 
     # Every intent case names the recipient, so the same message never appears in two splits.
     request = f"{give.base} the {gift} to {b}"
@@ -188,23 +232,35 @@ def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
     for answer, passages in roles.items():
         add("roles", "roles", pick(passages), f"Did {a} {give.base} the {gift} to {b}?", f"CHECK_ACTION | {a} | {give.base} | {gift} | {b} | POSITIVE", answer)
 
-    reference = {"YES": (f"{a} {did}.", f"{a} {did} that morning."), "NO": did_not, "UNKNOWN": unclear}
-    for answer, passages in reference.items():
-        add("reference", "reference", pick(passages), f"Did {she} {verb.base} it?", f"{check} POSITIVE", answer)
+    it = f"Did {she} {verb.base} it?"
+    for kind, item in (("reference-first", first), ("reference-second", second)):
+        for answer, passages in evidence(item).items():
+            add(kind, "reference", pick(passages), it, check(item), answer)
+    named = f"Did {she} {verb.base} the {first}?"
+    for answer, passages in evidence(first).items():
+        add("pronoun", "reference", pick(passages), named, check(first), answer)
 
+    did = f"{verb.past} the {first}"
     negation = {
-        "YES": did_not,
-        "NO": (f"{a} {did}.", f"{a} {did} that morning."),
-        "UNKNOWN": (f"It is not clear whether {a} {did}.", f"Nobody knows whether {a} {did}.", unclear[0]),
+        "YES": evidence(first)["NO"][:2],
+        "NO": evidence(first)["YES"][:2],
+        "UNKNOWN": (f"It is not clear whether {a} {did}.", f"Nobody knows whether {a} {did}.", f"{a} looked at the {first}."),
     }
     for answer, passages in negation.items():
-        question = f"Is it true that {a} did not {verb.base} the {item}?"
-        add("negation", "negation", pick(passages), question, f"{check} NEGATIVE", answer)
+        question = f"Is it true that {a} did not {verb.base} the {first}?"
+        add("negation", "negation", pick(passages), question, check(first, "NEGATIVE"), answer)
 
-    passage = pick((f"{a} met {b}.", f"{a} and {b} came home together.", f"{a} talked to {b} at noon."))
-    question = pick((f"Did {she} {verb.base} the {item}?", f"Did {she} {give.base} the {gift} to {d}?"))
-    add("ambiguity", "ambiguity", passage, question, None, "CLARIFY")
+    two_objects = (f"{a} looked at the {first} and the {second}.", f"{a} asked about the {first} and the {second}.")
+    add("ambiguous-object", "ambiguity", pick(two_objects), it, None, "CLARIFY")
+    add("ambiguous-person", "ambiguity", pick(with_someone(b, first)), named, None, "CLARIFY")
     return rows
+
+
+def family_splits(track: str, count: int, seed: int, fractions: Mapping[str, float]) -> dict[str, str]:
+    """Split the first DEV_POOL families of a track with the seed; every family after them trains."""
+    prefix = "temporal" if track == "temporal" else "action"
+    pool = assign_splits([f"{prefix}-{i:03}" for i in range(DEV_POOL[track])], seed, fractions)
+    return {f"{prefix}-{i:03}": pool.get(f"{prefix}-{i:03}", "train") for i in range(count)}
 
 
 def generate(
@@ -213,19 +269,14 @@ def generate(
     """Assign families to splits, then render each family with names from its split's pool."""
     plan: dict[str, Any] = {"seed": seed, "fractions": dict(fractions), "families": {}}
     splits: Splits = {split: {track: [] for track in TRACKS} for split in fractions}
-    tracks = {
-        "temporal": [f"temporal-{i:03}" for i in range(temporal)],
-        "actions": [f"action-{i:03}" for i in range(actions)],
-    }
-    for track, family_ids in tracks.items():
-        for family_id, split in sorted(assign_splits(family_ids, seed, fractions).items()):
+    for track, count in (("temporal", temporal), ("actions", actions)):
+        for family_id, split in sorted(family_splits(track, count, seed, fractions).items()):
             plan["families"][family_id] = split
             rng = random.Random(f"{seed}:{family_id}")
-            names = NAMES[split]
             if track == "temporal":
-                rows = temporal_cases(temporal_family(family_id, names, rng), rng)
+                rows = temporal_cases(temporal_family(family_id, split, rng), rng)
             else:
-                rows = action_cases(action_family(family_id, names, rng), rng)
+                rows = action_cases(action_family(family_id, split, rng), rng)
             splits[split][track] += [Rendered(r.case, {**r.manifest, "split": split, "track": track}) for r in rows]
     for by_track in splits.values():
         for track, rows in by_track.items():
@@ -241,13 +292,21 @@ def audit_generated(generated: Generated, protected: Sequence[Case] = ()) -> dic
 
 
 def write_generated(generated: Generated, directory: Path) -> list[Path]:
-    """Write one case file and one private manifest per split and track, plus the split plan."""
+    """Write one case file and one private manifest per split and track, the split plan, and
+    `dev-frozen.json` with the hash of every dev case file, for `lcm package --frozen`."""
     (directory / "manifests").mkdir(parents=True, exist_ok=True)
     (directory / "plan.json").write_text(json.dumps(generated.plan, indent=2) + "\n", encoding="utf-8")
     paths = []
     for split, by_track in generated.splits.items():
         for track, rows in by_track.items():
+            if not rows:
+                continue  # a small run can leave a split without families of a track
             cases_path = directory / f"{split}-{track}.jsonl"
             write(rows, cases_path, directory / "manifests" / f"{split}-{track}.jsonl")
             paths.append(cases_path)
+    frozen = {
+        "seed": generated.plan["seed"],
+        "files": {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths if path.name.startswith("dev-")},
+    }
+    (directory / "dev-frozen.json").write_text(json.dumps(frozen, indent=2) + "\n", encoding="utf-8")
     return paths

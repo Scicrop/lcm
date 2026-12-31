@@ -9,8 +9,9 @@ from lcm.cli.main import PROTECTED, main
 from lcm.evaluation.meaning import parse_meaning
 from lcm.evaluation.records import load_cases
 from lcm.generators.families import Variant
-from lcm.generators.generator import audit_generated, evidence_kind, generate, write_generated
-from lcm.generators.vocabulary import NAMES, RESERVED_PHRASES
+from lcm.datasets.splits import audit, verb_objects
+from lcm.generators.generator import RESERVED, audit_generated, evidence_kind, generate, write_generated
+from lcm.generators.vocabulary import ACTIONS, NAMES, RESERVED_PAIRS, RESERVED_PHRASES, TRANSFERS
 
 ROOT = Path(__file__).parents[1]
 SEED = 13
@@ -36,7 +37,7 @@ def text(case):
 
 def test_counts(generated):
     counts = {(s, t): len(r) for s, by_track in generated.splits.items() for t, r in by_track.items()}
-    assert counts == {("train", "temporal"): 480, ("dev", "temporal"): 120, ("train", "actions"): 520, ("dev", "actions"): 130}
+    assert counts == {("train", "temporal"): 480, ("dev", "temporal"): 120, ("train", "actions"): 800, ("dev", "actions"): 200}
     splits = Counter((family_id.split("-")[0], split) for family_id, split in generated.plan["families"].items())
     assert splits == {("temporal", "train"): 80, ("temporal", "dev"): 20, ("action", "train"): 40, ("action", "dev"): 10}
 
@@ -73,11 +74,104 @@ def test_evidence_and_sentence_order_do_not_predict_the_answer(generated):
 
 def test_action_track(generated):
     cases = [r.case for r in rows(generated, "train", "actions")]
-    assert Counter(c.skill for c in cases) == {"intent": 120, "roles": 120, "reference": 120, "negation": 120, "ambiguity": 40}
+    assert Counter(c.skill for c in cases) == {"intent": 120, "roles": 120, "reference": 360, "negation": 120, "ambiguity": 80}
     assert all(c.meaning is None and c.answer == "CLARIFY" for c in cases if c.skill == "ambiguity")
     requests = [c for c in cases if c.answer is None]
     assert len(requests) == 80 and all(c.meaning.startswith("REQUEST_ACTION | YOU") for c in requests)
     assert Counter(c.meaning.endswith("NEGATIVE") for c in requests) == {True: 40, False: 40}
+
+
+def by_family(generated, split):
+    families = defaultdict(list)
+    for row in rows(generated, split, "actions"):
+        families[row.manifest["family_id"]].append(row)
+    return families
+
+
+def test_reference_groups_change_only_the_object(generated):
+    for split in ("train", "dev"):
+        for family in by_family(generated, split).values():
+            groups = defaultdict(list)
+            for row in family:
+                if row.manifest["kind"].startswith("reference-"):
+                    groups[row.manifest["kind"]].append(row.case)
+            first, second = groups["reference-first"], groups["reference-second"]
+            assert {c.question for c in first} == {c.question for c in second}
+            assert first[0].question.endswith(" it?")
+            objects = {parse_meaning(group[0].meaning).fields[2] for group in (first, second)}
+            assert len(objects) == 2
+
+
+def test_the_verb_does_not_give_away_the_object(generated):
+    """The review's rule: learn verb to object on train, read the object off "Did she VERB it?"."""
+    objects = defaultdict(Counter)
+    for row in rows(generated, "train", "actions") + rows(generated, "train", "temporal"):
+        if row.case.meaning:
+            fields = parse_meaning(row.case.meaning).fields
+            objects[fields[1]][fields[2]] += 1
+    assert all(len(found) > 1 for verb, found in objects.items() if sum(found.values()) > 20)
+    table = {verb: found.most_common(1)[0][0] for verb, found in objects.items()}
+    hits = total = 0
+    for row in rows(generated, "dev", "actions"):
+        match = re.fullmatch(r"Did (?:he|she) (\w+) it\?", row.case.question)
+        if match and row.case.meaning:
+            total += 1
+            hits += table.get(match[1]) == parse_meaning(row.case.meaning).fields[2]
+    assert total == 60 and hits / total <= 0.5
+
+
+def test_the_question_does_not_give_away_clarify(generated):
+    for split in ("train", "dev"):
+        for family in by_family(generated, split).values():
+            answers = defaultdict(set)
+            for row in family:
+                answers[row.case.question].add(row.case.answer)
+            clarify = [q for q, found in answers.items() if "CLARIFY" in found]
+            assert len(clarify) == 2
+            assert all(answers[q] == {"YES", "NO", "UNKNOWN", "CLARIFY"} for q in clarify)
+        # The review's rule now misses CLARIFY cases and raises false alarms.
+        found = Counter()
+        for row in rows(generated, split, "actions"):
+            question = row.case.question
+            guess = question.startswith(("Did he ", "Did she ")) and not question.endswith(" it?")
+            found[guess, row.case.answer == "CLARIFY"] += 1
+        assert found[True, False] > found[True, True] and found[False, True] > 0
+
+
+def test_pronoun_contrast_keeps_clear_cases_clear(generated):
+    for row in rows(generated, "train", "actions"):
+        if row.manifest["kind"] in ("reference-first", "reference-second", "pronoun"):
+            names = set(re.findall(r"\b[A-Z][a-z]+\b", row.case.passage)) & {p.name for p in NAMES["train"]}
+            pronouns = Counter(p.pronoun for p in NAMES["train"] if p.name in names)
+            assert max(pronouns.values()) == 1, row.case
+
+
+def test_verbs_and_objects_pair_freely():
+    for pool in (ACTIONS["train"], TRANSFERS["train"]):
+        assert min(Counter(a.verb.base for a in pool).values()) >= 2
+        assert min(Counter(a.object for a in pool).values()) >= 2
+
+
+def test_reserved_pairs_stay_out_of_training(generated):
+    used = {split: {pair for by in ("temporal", "actions") for r in rows(generated, split, by) for pair in verb_objects(r.case)} for split in ("train", "dev")}
+    held = RESERVED_PAIRS["dev"] | RESERVED_PAIRS["test"]
+    assert not used["train"] & held and not used["dev"] & RESERVED_PAIRS["test"]
+    assert used["dev"] & RESERVED_PAIRS["dev"]
+    leaked = rows(generated, "train", "actions")[0].case.model_copy(update={"meaning": "CHECK_ACTION | Abel | fix | radio | - | POSITIVE", "group_id": None})
+    report = audit({"train": [leaked]}, {leaked.id: "f"}, (), RESERVED)
+    assert "train: reserved pair 'fix radio' in " + leaked.id in report["forbidden"]
+
+
+def test_more_families_leave_dev_unchanged(generated, tmp_path):
+    bigger = generate(SEED, temporal=150, actions=80)
+    for track in ("temporal", "actions"):
+        assert [r.case for r in rows(bigger, "dev", track)] == [r.case for r in rows(generated, "dev", track)]
+        assert len(rows(bigger, "train", track)) > len(rows(generated, "train", track))
+    smaller = generate(SEED, temporal=40, actions=20)
+    assert {r.case for r in rows(smaller, "dev", "temporal")} <= {r.case for r in rows(generated, "dev", "temporal")}
+    write_generated(generated, tmp_path / "a")
+    write_generated(bigger, tmp_path / "b")
+    assert (tmp_path / "a" / "dev-frozen.json").read_bytes() == (tmp_path / "b" / "dev-frozen.json").read_bytes()
 
 
 def test_names_stay_in_their_split(generated):
@@ -142,3 +236,13 @@ def test_generate_command_stops_on_a_forbidden_overlap(tmp_path, capsys):
     assert "forbidden overlap" in capsys.readouterr().err
     assert json.loads((tmp_path / "out" / "audit.json").read_text())["forbidden"]
     assert not (tmp_path / "out" / "train-temporal.jsonl").exists()
+
+
+def test_ambiguous_people_use_the_same_frames_as_clear_passages(generated):
+    def frame(row):
+        return re.sub(r"\b[A-Z][a-z]+\b", "N", row.case.passage.split(" the ")[0])
+
+    train = rows(generated, "train", "actions")
+    ambiguous = {frame(r) for r in train if r.manifest["kind"] == "ambiguous-person"}
+    clear = {frame(r) for r in train if r.manifest["kind"] == "pronoun" and r.case.answer == "UNKNOWN"}
+    assert len(ambiguous) == 4 and ambiguous <= clear

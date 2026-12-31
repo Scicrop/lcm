@@ -42,56 +42,126 @@ NAMES: dict[str, tuple[Person, ...]] = {
 RESERVED_PHRASES = frozenset({"prior to", "would you mind"})
 
 
-def _action(base: str, past: str, gerund: str, item: str) -> Action:
-    return Action(Verb(base, past, gerund), item)
+def _verbs(rows: str) -> dict[str, Verb]:
+    """One "base past gerund" triple per line."""
+    return {line.split()[0]: Verb(*line.split()) for line in rows.strip().splitlines()}
 
 
-ACTIONS: tuple[Action, ...] = (
-    _action("fold", "folded", "folding", "cloth"),
-    _action("ring", "rang", "ringing", "bell"),
-    _action("wash", "washed", "washing", "cup"),
-    _action("paint", "painted", "painting", "fence"),
-    _action("fix", "fixed", "fixing", "lamp"),
-    _action("open", "opened", "opening", "box"),
-    _action("close", "closed", "closing", "gate"),
-    _action("lock", "locked", "locking", "shed"),
-    _action("sweep", "swept", "sweeping", "porch"),
-    _action("cook", "cooked", "cooking", "soup"),
-    _action("read", "read", "reading", "letter"),
-    _action("water", "watered", "watering", "garden"),
-    _action("clean", "cleaned", "cleaning", "window"),
-    _action("repair", "repaired", "repairing", "chair"),
-    _action("carry", "carried", "carrying", "crate"),
-    _action("pack", "packed", "packing", "bag"),
-    _action("sign", "signed", "signing", "form"),
-    _action("bake", "baked", "baking", "bread"),
-    _action("feed", "fed", "feeding", "dog"),
-    _action("check", "checked", "checking", "map"),
-    _action("tune", "tuned", "tuning", "guitar"),
-    _action("iron", "ironed", "ironing", "shirt"),
-    _action("empty", "emptied", "emptying", "bin"),
-    _action("polish", "polished", "polishing", "mirror"),
+VERBS = _verbs(
+    """
+    fix fixed fixing
+    repair repaired repairing
+    clean cleaned cleaning
+    paint painted painting
+    wash washed washing
+    open opened opening
+    close closed closing
+    lock locked locking
+    pack packed packing
+    carry carried carrying
+    check checked checking
+    read read reading
+    sign signed signing
+    fold folded folding
+    polish polished polishing
+    sweep swept sweeping
+    empty emptied emptying
+    fill filled filling
+    iron ironed ironing
+    tune tuned tuning
+    dry dried drying
+    brush brushed brushing
+    """
 )
 
+# Every verb takes several objects and every object several verbs, so a verb never gives away the
+# object of "Did she fix it?".
+VERB_OBJECTS = {
+    "fix": "lamp radio clock chair bike fence",
+    "repair": "chair radio clock bike fence lamp",
+    "clean": "window cup mirror chair bike lamp porch bowl floor piano guitar coat",
+    "paint": "fence gate chair shed box door",
+    "wash": "cup shirt window dog bowl bike floor",
+    "open": "box gate window door bag jar letter",
+    "close": "box gate window door shed bag jar",
+    "lock": "shed gate door box bike",
+    "pack": "bag box crate cup bowl lamp",
+    "carry": "crate box bag chair lamp bowl guitar",
+    "check": "map form letter clock radio",
+    "read": "letter map form card",
+    "sign": "form letter card",
+    "fold": "cloth shirt map letter card coat",
+    "polish": "mirror lamp cup bowl",
+    "sweep": "porch shed floor",
+    "empty": "bin box bag crate jar",
+    "fill": "bin cup bowl jar crate",
+    "iron": "shirt cloth coat",
+    "tune": "guitar radio piano",
+    "dry": "cup shirt dog bowl",
+    "brush": "dog coat shirt floor",
+}
 
-def _transfer(base: str, past: str, gerund: str, participle: str, item: str) -> Transfer:
-    return Transfer(Verb(base, past, gerund), participle, item)
+TRANSFER_VERBS = {
+    line.split()[0]: (Verb(*line.split()[:3]), line.split()[3])
+    for line in """
+    give gave giving given
+    send sent sending sent
+    hand handed handing handed
+    lend lent lending lent
+    show showed showing shown
+    sell sold selling sold
+    pass passed passing passed
+    bring brought bringing brought
+    throw threw throwing thrown
+    mail mailed mailing mailed
+    offer offered offering offered
+    write wrote writing written
+    """.strip().splitlines()
+}
+
+TRANSFER_OBJECTS = {
+    "give": "book key coat photo cake ticket card map ball guitar",
+    "send": "parcel card letter photo ticket note",
+    "hand": "key book cup ticket salt note map",
+    "lend": "coat book bike guitar",
+    "show": "photo map ticket card",
+    "sell": "bike guitar ticket book",
+    "pass": "salt cup key book ball note bag",
+    "bring": "cake soup cup coat",
+    "throw": "ball key bag",
+    "mail": "card parcel letter",
+    "offer": "ticket cake cup soup",
+    "write": "note letter card",
+}
+
+# Valid pairs kept out of training: new combinations of familiar verbs and objects. Dev uses its
+# pairs; the test pairs are never generated. The dev pairs include the Kai control (fix the radio,
+# fix the clock) and the letter of the request control.
+RESERVED_PAIRS = {
+    "dev": frozenset({("fix", "radio"), ("fix", "clock"), ("clean", "guitar"), ("pack", "cup"), ("mail", "letter"), ("lend", "guitar")}),
+    "test": frozenset({("paint", "door"), ("wash", "dog"), ("repair", "bike"), ("open", "jar"), ("sell", "ticket"), ("send", "photo")}),
+}
 
 
-TRANSFERS: tuple[Transfer, ...] = (
-    _transfer("give", "gave", "giving", "given", "book"),
-    _transfer("send", "sent", "sending", "sent", "parcel"),
-    _transfer("hand", "handed", "handing", "handed", "key"),
-    _transfer("lend", "lent", "lending", "lent", "coat"),
-    _transfer("show", "showed", "showing", "shown", "photo"),
-    _transfer("sell", "sold", "selling", "sold", "bike"),
-    _transfer("pass", "passed", "passing", "passed", "salt"),
-    _transfer("bring", "brought", "bringing", "brought", "cake"),
-    _transfer("throw", "threw", "throwing", "thrown", "ball"),
-    _transfer("mail", "mailed", "mailing", "mailed", "card"),
-    _transfer("offer", "offered", "offering", "offered", "ticket"),
-    _transfer("write", "wrote", "writing", "written", "note"),
-)
+def _pool(objects: dict[str, str], make, split: str) -> tuple:
+    """The pairs a split may use: training pairs everywhere, plus the split's reserved pairs."""
+    held = RESERVED_PAIRS["dev"] | RESERVED_PAIRS["test"]
+    own = RESERVED_PAIRS.get(split, frozenset())
+    return tuple(
+        make(verb, item)
+        for verb, items in objects.items()
+        for item in items.split()
+        if (verb, item) not in held or (verb, item) in own
+    )
+
+
+ACTIONS: dict[str, tuple[Action, ...]] = {
+    split: _pool(VERB_OBJECTS, lambda verb, item: Action(VERBS[verb], item), split) for split in NAMES
+}
+TRANSFERS: dict[str, tuple[Transfer, ...]] = {
+    split: _pool(TRANSFER_OBJECTS, lambda verb, item: Transfer(*TRANSFER_VERBS[verb], item), split) for split in NAMES
+}
+
 
 # "{0}" is the base verb phrase, as in "give the book to Abel". None uses a reserved phrase.
 REQUESTS = ("{0}.", "Please {0}.", "{0}, please.", "Can you {0}?", "Could you {0}?", "{0}, would you?", "I need you to {0}.")

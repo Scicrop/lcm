@@ -55,7 +55,7 @@ The command prints a warning for each case over a limit.
 | Removed from train | 10 stories with dev or test names |
 | Vocabulary | 8,192 |
 | Longest case input and target | 46 and 17 tokens in train, 54 and 23 in dev |
-| Spans checked | 5,967 train and 1,520 dev, no failure |
+| Spans checked | 6,871 train and 1,729 dev, no failure |
 | Story tokens | 12.0 million, median 175, 6,712 stories over 256 |
 
 Stories over 256 tokens must be cut into passages when the training mix is built (M2-06).

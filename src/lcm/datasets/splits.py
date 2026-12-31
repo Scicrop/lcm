@@ -19,10 +19,11 @@ _NOT_NAMES = {"YOU", "BEFORE", "AFTER", "POSITIVE", "NEGATIVE", "-"}
 
 
 class Reserved(NamedTuple):
-    """Names and phrases kept out of training for unseen-language checks."""
+    """Names, phrases and (verb, object) pairs kept out of training for unseen-language checks."""
 
     names: frozenset[str] = frozenset()
     phrases: frozenset[str] = frozenset()
+    pairs: frozenset[tuple[str, str]] = frozenset()
 
 
 class SplitError(ValueError):
@@ -79,6 +80,18 @@ def _mentions(case: Case, names: Iterable[str], phrases: Iterable[str]) -> set[s
     return found | {p for p in phrases if re.search(rf"\b{re.escape(p)}\b", text, re.IGNORECASE)}
 
 
+def verb_objects(case: Case) -> set[tuple[str, str]]:
+    """The (verb, object) pairs of a case's meaning, lower-cased."""
+    if case.meaning is None:
+        return set()
+    meaning = parse_meaning(case.meaning)
+    fields = meaning.fields
+    found = {(fields[1], fields[2])}
+    if meaning.intent == "CHECK_ORDER":
+        found.add((fields[4], fields[5]))
+    return found
+
+
 def protected_names(cases: Iterable[Case]) -> set[str]:
     """Names in reference meanings: actors, people, titles and places, but not YOU."""
     names = set()
@@ -129,6 +142,8 @@ def audit(
             if split == "train":
                 found = _mentions(case, reserved.names, reserved.phrases)
                 forbidden += [f"train: reserved {term!r} in {case.id}" for term in sorted(found)]
+                pairs = verb_objects(case) & reserved.pairs
+                forbidden += [f"train: reserved pair {' '.join(pair)!r} in {case.id}" for pair in sorted(pairs)]
 
     shared = {family: sorted(found) for family, found in family_splits.items() if len(found) > 1}
     forbidden += [f"family {family} in {', '.join(found)}" for family, found in sorted(shared.items())]

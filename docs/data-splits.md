@@ -23,7 +23,7 @@ Case IDs are opaque hashes from the generator. `shuffled(items, seed, key)` sort
 | Same meaning | The same normalized meaning never appears in two splits. This catches "before", "prior to" and "after" paraphrases even when the family ID changes |
 | Protected cases | M1 cases and M2 controls, by input or meaning, stay out of train and test. They may appear in dev |
 | Protected names | Names, titles and places from protected meanings stay out of train and test |
-| Reserved terms | Names and phrases reserved for unseen-language checks stay out of train |
+| Reserved terms | Names, phrases and verb and object pairs reserved for unseen-language checks stay out of train |
 | Opaque IDs | A case ID never contains its family ID or an answer label |
 
 The report also counts cases and families per split, families shared between splits and repeated inputs within a split. Repeats within one split are reported but allowed.

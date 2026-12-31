@@ -66,9 +66,9 @@ def test_unseen_name_spans_are_recovered(tokenizer):
     encoding = tokenizer.encode(text)
     start = text.index(name)
     assert recovers_span(encoding, start, start + len(name))
-    cloth = text.index("cloth")
-    assert encoding.tokens[encoding.char_to_token(cloth)] == "\u0120cloth"
-    assert not recovers_span(encoding, cloth + 1, cloth + len("cloth"))
+    the = text.index(" the ") + 1
+    assert encoding.tokens[encoding.char_to_token(the)] == "\u0120the"
+    assert not recovers_span(encoding, the + 1, the + len("the"))
 
 
 def test_alignment_on_unseen_dev_cases(tokenizer, small):
