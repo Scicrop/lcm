@@ -7,7 +7,7 @@ from lcm.cli.main import main
 from lcm.datasets.corpus import SEPARATOR, build_corpus, stories, write_corpus
 from lcm.evaluation.records import Case
 from lcm.generators.generator import generate, write_generated
-from lcm.generators.vocabulary import NAMES
+from lcm.generators.vocabulary import NAMES, RESERVED_PAIRS, pair_patterns
 from lcm.tokenizer.bpe import (
     MAX_INPUT,
     SPECIAL_TOKENS,
@@ -107,6 +107,15 @@ def test_corpus_normalizes_and_holds_out(tmp_path):
     assert info["train"]["sha256"] == hashlib.sha256(train).hexdigest()
     write_corpus(documents, manifest, tmp_path)
     assert json.loads((tmp_path / "train.jsonl").read_text().splitlines()[0])["text"].startswith('"Hi,"')
+
+
+def test_corpus_drops_training_stories_with_reserved_pairs():
+    patterns = pair_patterns(RESERVED_PAIRS["test"])
+    train = prefix("She opened the jar.", "She opened the box.")
+    documents, manifest = build_corpus({"train": train, "dev": prefix("He opened the jar.")}, [], [], patterns)
+    assert [d["text"] for d in documents["train"]] == ["She opened the box."]
+    assert [d["text"] for d in documents["dev"]] == ["He opened the jar."]
+    assert manifest["splits"]["train"]["removed"] == {"pair open jar": 1}
 
 
 def test_tokenizer_command(tmp_path, small, capsys):

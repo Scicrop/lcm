@@ -29,11 +29,12 @@ from lcm.datasets.package import (
 )
 from lcm.datasets.splits import SplitError, assert_clean, audit
 from lcm.evaluation.baselines import keyword_predictions
+from lcm.evaluation.contrasts import contrast_scores, load_manifests
 from lcm.evaluation.records import Case, InputError, Prediction, load_cases, load_predictions
 from lcm.evaluation.report import render
 from lcm.evaluation.scoring import evaluate
 from lcm.generators.generator import RESERVED, audit_generated, generate, write_generated
-from lcm.generators.vocabulary import NAMES, RESERVED_PHRASES
+from lcm.generators.vocabulary import NAMES, RESERVED_PAIRS, RESERVED_PHRASES, pair_patterns
 from lcm.tokenizer.bpe import (
     SPECIAL_TOKENS,
     VOCAB_SIZE,
@@ -57,6 +58,8 @@ def _evaluate(args: argparse.Namespace) -> None:
     cases = load_cases(args.cases)
     predictions = load_predictions(args.predictions, cases)
     report = evaluate(cases, predictions)
+    if args.manifests:
+        report["contrasts"] = contrast_scores(cases, predictions, load_manifests(args.manifests))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(render(cases, predictions, report))
@@ -87,7 +90,8 @@ def _fetch_corpus(args: argparse.Namespace) -> None:
     sizes = {"train": args.train_bytes, "dev": args.dev_bytes}
     prefixes = {split: fetch_prefix(FILES[split], size) for split, size in sizes.items()}
     held_out = [person.name for split in ("dev", "test") for person in NAMES[split]]
-    documents, manifest = build_corpus(prefixes, held_out, RESERVED_PHRASES)
+    pairs = pair_patterns(RESERVED_PAIRS["dev"] | RESERVED_PAIRS["test"])
+    documents, manifest = build_corpus(prefixes, held_out, RESERVED_PHRASES, pairs)
     write_corpus(documents, manifest, args.output)
     for split, info in manifest["splits"].items():
         print(f"{split}: {info['documents']} stories, {info['words']} words, removed {sum(info['removed'].values())}")
@@ -139,7 +143,9 @@ def _scores(cases: list[Case], predictions: list[Prediction]) -> dict:
     return {name: scores[name] for name in ("intent_accuracy", "meaning_accuracy", "answer_accuracy")}
 
 
-def _cpu_checks(splits: dict[str, list[Case]], protected: dict[str, list[Case]]) -> tuple[dict, list[str]]:
+def _cpu_checks(
+    splits: dict[str, list[Case]], protected: dict[str, list[Case]], manifests: list[dict]
+) -> tuple[dict, list[str]]:
     """Rerun the M1 benchmark, score copies of the reference labels and the keyword rule."""
     m1_cases = load_cases(M1 / "cases.jsonl")
     m1_report = evaluate(m1_cases, load_predictions(M1 / "predictions.jsonl", m1_cases))
@@ -155,7 +161,21 @@ def _cpu_checks(splits: dict[str, list[Case]], protected: dict[str, list[Case]])
             if metric["count"] != metric["total"]
         ]
         keyword[name] = _scores(cases, keyword_predictions(cases))
-    report = {"m1_matches_expected": m1_report == expected, "reference_copies": copies, "keyword_rule": keyword}
+    contrasts = {}
+    for name, cases in splits.items():
+        copied = {c.id: Prediction(id=c.id, source="simulated", parse=c.meaning, answer=c.answer) for c in cases}
+        contrasts[name] = contrast_scores(cases, copied, manifests)
+        failures += [
+            f"{name}: reference copy scores {metric['count']}/{metric['total']} on {key}"
+            for key, metric in contrasts[name].items()
+            if metric["count"] != metric["total"]
+        ]
+    report = {
+        "m1_matches_expected": m1_report == expected,
+        "reference_copies": copies,
+        "reference_copy_contrasts": contrasts,
+        "keyword_rule": keyword,
+    }
     return report, failures
 
 
@@ -165,11 +185,8 @@ def _package(args: argparse.Namespace) -> None:
     if not case_files["train"]:
         raise InputError(f"no train-*.jsonl files in {args.cases}")
     cases = {split: [c for path in paths for c in load_cases(path)] for split, paths in case_files.items()}
-    families = {
-        row["case_id"]: row["family_id"]
-        for path in sorted((args.cases / "manifests").glob("*.jsonl"))
-        for row in map(json.loads, path.read_text(encoding="utf-8").splitlines())
-    }
+    manifests = load_manifests(args.cases / "manifests")
+    families = {row["case_id"]: row["family_id"] for row in manifests}
     protected = {str(path): load_cases(path) for path in args.protected}
     case_audit = audit(cases, families, [c for rows in protected.values() for c in rows], RESERVED)
 
@@ -188,11 +205,20 @@ def _package(args: argparse.Namespace) -> None:
             examples[split] = kept
 
     by_id = {c.id: c for rows in cases.values() for c in rows}
-    checks, failures = _cpu_checks(cases, protected)
+    checks, failures = _cpu_checks(cases, protected, manifests)
     over = [f"{e['id']}: {e['tokens']} tokens" for rows in examples.values() for e in rows if not within_limits(e)]
     leaked = leaks([e for rows in examples.values() for e in rows], by_id)
     shared = shared_inputs(examples)
-    frozen = json.loads(args.frozen.read_text(encoding="utf-8"))["files"]
+    pairs = pair_patterns(RESERVED_PAIRS["dev"] | RESERVED_PAIRS["test"])
+    shared += [
+        f"train: reserved pair {label!r} in {e['id']}"
+        for e in examples["train"]
+        if e["task"] == "RESTORE"
+        for label, pattern in pairs.items()
+        if pattern.search(text_key(e))
+    ]
+    frozen_record = json.loads(args.frozen.read_text(encoding="utf-8"))
+    frozen = frozen_record["files"]
     actual = {path.name: _sha256(path) for path in case_files["dev"]}
     changed = [f"dev case file {name} differs from {args.frozen}" for name in sorted(frozen.keys() | actual.keys()) if frozen.get(name) != actual.get(name)]
     empty = [f"{split}: no {task} examples" for split, rows in examples.items() for task in SHARES if not any(e["task"] == task for e in rows)]
@@ -232,6 +258,7 @@ def _package(args: argparse.Namespace) -> None:
     ]
     manifest = {
         "seed": args.seed,
+        "dev_version": frozen_record.get("version"),
         "inputs": [{"path": str(path), "sha256": _sha256(path)} for path in inputs],
         "corpus_source": json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))["source"],
         "counts": counts,
@@ -269,6 +296,7 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")
     command.add_argument("--predictions", type=Path, required=True, help="predictions (JSONL)")
     command.add_argument("--output", type=Path, required=True, help="JSON report to write")
+    command.add_argument("--manifests", type=Path, help="private manifests of lcm generate, for the paired scores")
     command.set_defaults(run=_evaluate)
     command = commands.add_parser("baseline", help="write keyword-rule predictions that read only the question")
     command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")

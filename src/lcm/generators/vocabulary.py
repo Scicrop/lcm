@@ -5,6 +5,7 @@ phrases are kept out of training for unseen-language checks. No name here appear
 the development controls or the second-writer cases.
 """
 
+import re
 from typing import NamedTuple
 
 from lcm.generators.families import Person, Verb
@@ -166,3 +167,25 @@ TRANSFERS: dict[str, tuple[Transfer, ...]] = {
 # "{0}" is the base verb phrase, as in "give the book to Abel". None uses a reserved phrase.
 REQUESTS = ("{0}.", "Please {0}.", "{0}, please.", "Can you {0}?", "Could you {0}?", "{0}, would you?", "I need you to {0}.")
 NEGATIVE_REQUESTS = ("Don't {0}.", "Please don't {0}.", "Do not {0}.", "Please do not {0}.")
+
+
+def _forms(verb: Verb) -> set[str]:
+    """Base, past, gerund and third person of a verb."""
+    third = verb.base + "es" if verb.base.endswith(("x", "ch", "sh", "s")) else verb.base + "s"
+    if verb.base.endswith("y") and verb.base[-2] not in "aeiou":
+        third = verb.base[:-1] + "ies"
+    return {verb.base, verb.past, verb.gerund, third}
+
+
+def pair_patterns(pairs: frozenset[tuple[str, str]]) -> dict[str, re.Pattern[str]]:
+    """A lexical screen for each pair: a form of the verb, a determiner, at most one more word and
+    the object, singular or plural, as in "opened the big jars". It cannot see paraphrases."""
+    verbs = {**VERBS, **{base: verb for base, (verb, _) in TRANSFER_VERBS.items()}}
+    determiners = r"(?:a|an|the|my|your|his|her|its|our|their|this|that|these|those|some|\w+'s)"
+    patterns = {}
+    for base, item in sorted(pairs):
+        forms = "|".join(sorted(map(re.escape, _forms(verbs[base]))))
+        patterns[f"{base} {item}"] = re.compile(
+            rf"\b(?:{forms})\s+{determiners}\s+(?:\w+\s+)?{re.escape(item)}(?:s|es)?\b", re.IGNORECASE
+        )
+    return patterns

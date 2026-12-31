@@ -151,6 +151,8 @@ def test_package_command_is_repeatable(tmp_path, small, capsys):
         assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "two" / name).read_bytes()
     manifest = json.loads((tmp_path / "one" / "manifest.json").read_text())
     assert manifest["forbidden"] == [] and manifest["checks"]["m1_matches_expected"]
+    assert manifest["dev_version"] is None  # the generated record carries no version
+    assert manifest["checks"]["reference_copy_contrasts"]["train"]["object_pairs"]["rate"] == 1.0
     # The second dev story differs from a training story only in spacing, so its passage is dropped.
     assert manifest["counts"]["dev"]["RESTORE"]["examples"] == 1
     assert manifest["dropped"]["dev"]["restoration_seen_in_train"] == 1
@@ -213,3 +215,13 @@ def test_package_command_fails_on_a_short_memorization_set(tmp_path, small):
     assert main(["package", *args, "--output", str(tmp_path / "out")]) == 2
     forbidden = json.loads((tmp_path / "out" / "manifest.json").read_text())["forbidden"]
     assert any(entry.startswith("memorization set has") for entry in forbidden)
+
+
+def test_package_command_fails_on_a_reserved_pair_in_a_story(tmp_path, small):
+    args = build_inputs(tmp_path, small)
+    stories = [*STORIES, "Then Lily opened the jar and smiled."]
+    documents, manifest = build_corpus({"train": "".join(f"{t}\n{SEPARATOR}\n" for t in stories).encode(), "dev": f"{STORY}!\n{SEPARATOR}\n".encode()}, [], [])
+    write_corpus(documents, manifest, tmp_path / "corpus")
+    assert main(["package", *args, "--output", str(tmp_path / "out")]) == 2
+    forbidden = json.loads((tmp_path / "out" / "manifest.json").read_text())["forbidden"]
+    assert any("reserved pair 'open jar'" in entry for entry in forbidden)

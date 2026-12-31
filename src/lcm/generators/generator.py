@@ -28,6 +28,8 @@ from lcm.generators.vocabulary import (
     RESERVED_PAIRS,
     RESERVED_PHRASES,
     TRANSFERS,
+    VERB_OBJECTS,
+    VERBS,
     Transfer,
 )
 
@@ -140,15 +142,55 @@ def temporal_cases(family: Family, rng: random.Random) -> list[Rendered]:
     return rows
 
 
-def action_family(family_id: str, split: str, rng: random.Random) -> ActionFamily:
+class Required(NamedTuple):
+    """Reserved dev pairs a family must use, so every one of them is evaluated."""
+
+    verb: str | None = None
+    objects: tuple[str, ...] = ()
+    transfer: tuple[str, str] | None = None
+
+
+def required_pairs(family_ids: Sequence[str]) -> dict[str, Required]:
+    """Spread the reserved dev pairs over the first dev action families: one verb with its reserved
+    objects and one reserved transfer per family. "fix" gets both the radio and the clock, as in the
+    Kai control."""
+    by_verb: dict[str, list[str]] = defaultdict(list)
+    transfers = []
+    for verb, item in sorted(RESERVED_PAIRS["dev"]):
+        if verb in VERB_OBJECTS:
+            by_verb[verb].append(item)
+        else:
+            transfers.append((verb, item))
+    actions = sorted(by_verb.items())
+    if max(len(actions), len(transfers)) > len(family_ids):
+        raise ValueError("not enough dev action families for the reserved dev pairs")
+    return {
+        family_id: Required(
+            *(actions[i][0], tuple(actions[i][1])) if i < len(actions) else (None, ()),
+            transfers[i] if i < len(transfers) else None,
+        )
+        for i, family_id in enumerate(sorted(family_ids))
+        if i < max(len(actions), len(transfers))
+    }
+
+
+def action_family(family_id: str, split: str, rng: random.Random, required: Required = Required()) -> ActionFamily:
     names = NAMES[split]
     actor = rng.choice(names)
     other = rng.choice([p for p in names if p != actor and p.pronoun == actor.pronoun])
     contrast = rng.choice([p for p in names if p.pronoun != actor.pronoun])
     bystander = rng.choice([p for p in names if p not in (actor, other, contrast)])
-    verb = rng.choice(sorted({action.verb for action in ACTIONS[split]}))
-    objects = rng.sample(sorted(a.object for a in ACTIONS[split] if a.verb == verb), 2)
-    return ActionFamily(family_id, actor, other, contrast, bystander, verb, tuple(objects), rng.choice(TRANSFERS[split]))
+    verb = VERBS[required.verb] if required.verb else rng.choice(sorted({action.verb for action in ACTIONS[split]}))
+    others = sorted(a.object for a in ACTIONS[split] if a.verb == verb and a.object not in required.objects)
+    objects = (*required.objects, *rng.sample(others, 2 - len(required.objects)))
+    transfer = rng.choice(TRANSFERS[split])
+    if required.transfer:
+        transfer = next(t for t in TRANSFERS[split] if (t.verb.base, t.object) == required.transfer)
+    return ActionFamily(family_id, actor, other, contrast, bystander, verb, objects, transfer)
+
+
+def plural(item: str) -> str:
+    return item + "es" if item.endswith(("x", "ch", "sh", "s")) else item + "s"
 
 
 def _sentence(text: str) -> str:
@@ -159,11 +201,13 @@ GROUPS = ("roles", "reference-first", "reference-second", "pronoun", "negation")
 
 
 def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
-    """Three intent cases, five question groups and two ambiguous cases.
+    """Three intent cases, five question groups, two ambiguous cases and two clear contrasts.
 
-    The two reference groups ask the same "Did she fix it?" about passages that differ only in the
-    object, so the verb cannot give the object away. Each ambiguous case shares its question with a
-    group of the family, so the question alone cannot tell CLARIFY from YES, NO or UNKNOWN.
+    The two reference groups ask the same "Did she fix it?" about passages that are identical except
+    for the object. Each ambiguous case has a clear twin that changes one thing: the second person
+    has the other pronoun, the question names the object, or one object is plural. Every ambiguous
+    question also has YES, NO and UNKNOWN passages in the family, so neither the question nor a
+    phrase such as "and the" tells CLARIFY apart.
     """
     a, b, c, d = family.actor.name, family.other.name, family.contrast.name, family.bystander.name
     she = family.actor.pronoun
@@ -187,26 +231,22 @@ def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
         rows.append(Rendered(case, manifest))
 
     pick = rng.choice
+    # Frames take {item} and {person}. The person in clear frames has the other pronoun.
+    with_someone = (
+        "{a} and {person} looked at the {item}.",
+        "{a} and {person} asked about the {item}.",
+        "{a} met {person} near the {item}.",
+        "{a} talked to {person} about the {item}.",
+    )
+    evidence = {
+        "YES": ("{a} {past} the {item}.", "{a} {past} the {item} that morning.", "{a} {past} the {item} while {person} watched."),
+        "NO": ("{a} did not {base} the {item}.", "{a} never {past} the {item}.", "{person} {past} the {item}, but {a} did not."),
+        "UNKNOWN": ("{a} looked at the {item}.", "{a} wanted to {base} the {item}.", *with_someone),
+    }
+    two_objects = ("{a} looked at the {item} and the {other}.", "{a} asked about the {item} and the {other}.")
 
-    def with_someone(person: str, item: str) -> tuple[str, ...]:
-        """Two people near an object. With the actor's pronoun the passage is ambiguous; with the
-        other pronoun it is not, so only the pronoun of the second name tells them apart."""
-        return (
-            f"{a} and {person} looked at the {item}.",
-            f"{a} and {person} asked about the {item}.",
-            f"{a} met {person} near the {item}.",
-            f"{a} talked to {person} about the {item}.",
-        )
-
-    def evidence(item: str) -> dict[str, tuple[str, ...]]:
-        """Passages about the actor and one object. The other-pronoun person never makes "she"
-        ambiguous."""
-        did = f"{verb.past} the {item}"
-        return {
-            "YES": (f"{a} {did}.", f"{a} {did} that morning.", f"{a} {did} while {c} watched."),
-            "NO": (f"{a} did not {verb.base} the {item}.", f"{a} never {did}.", f"{c} {did}, but {a} did not."),
-            "UNKNOWN": (f"{a} looked at the {item}.", f"{a} wanted to {verb.base} the {item}.", *with_someone(c, item)),
-        }
+    def fill(frame: str, item: str, person: str = c, other: str = second) -> str:
+        return frame.format(a=a, person=person, item=item, other=other, past=verb.past, base=verb.base)
 
     def check(item: str, polarity: str = "POSITIVE") -> str:
         return f"CHECK_ACTION | {a} | {verb.base} | {item} | - | {polarity}"
@@ -232,27 +272,37 @@ def action_cases(family: ActionFamily, rng: random.Random) -> list[Rendered]:
     for answer, passages in roles.items():
         add("roles", "roles", pick(passages), f"Did {a} {give.base} the {gift} to {b}?", f"CHECK_ACTION | {a} | {give.base} | {gift} | {b} | POSITIVE", answer)
 
+    # Object pairs: one frame per answer for both objects, so only the object changes.
     it = f"Did {she} {verb.base} it?"
-    for kind, item in (("reference-first", first), ("reference-second", second)):
-        for answer, passages in evidence(item).items():
-            add(kind, "reference", pick(passages), it, check(item), answer)
+    for answer, frames in evidence.items():
+        frame = pick(frames)
+        add("reference-first", "reference", fill(frame, first), it, check(first), answer)
+        add("reference-second", "reference", fill(frame, second), it, check(second), answer)
+
+    # Person pair: the clear UNKNOWN and the ambiguous case share a frame and differ in the name.
     named = f"Did {she} {verb.base} the {first}?"
-    for answer, passages in evidence(first).items():
-        add("pronoun", "reference", pick(passages), named, check(first), answer)
+    person_frame = pick(with_someone)
+    for answer, frames in evidence.items():
+        frame = person_frame if answer == "UNKNOWN" else pick(frames)
+        add("pronoun", "reference", fill(frame, first), named, check(first), answer)
+    add("ambiguous-person", "ambiguity", fill(person_frame, first, person=b), named, None, "CLARIFY")
+
+    # Object and number contrasts: the same two-object passage is ambiguous for "it" only. With
+    # the question naming the object, or with one object plural, "it" has one antecedent.
+    objects_frame = pick(two_objects)
+    add("ambiguous-object", "ambiguity", fill(objects_frame, first), it, None, "CLARIFY")
+    add("two-objects-named", "reference", fill(objects_frame, first), named, check(first), "UNKNOWN")
+    add("two-objects-plural", "reference", fill(objects_frame, first, other=plural(second)), it, check(first), "UNKNOWN")
 
     did = f"{verb.past} the {first}"
     negation = {
-        "YES": evidence(first)["NO"][:2],
-        "NO": evidence(first)["YES"][:2],
-        "UNKNOWN": (f"It is not clear whether {a} {did}.", f"Nobody knows whether {a} {did}.", f"{a} looked at the {first}."),
+        "YES": evidence["NO"][:2],
+        "NO": evidence["YES"][:2],
+        "UNKNOWN": (f"It is not clear whether {a} {did}.", f"Nobody knows whether {a} {did}.", "{a} looked at the {item}."),
     }
-    for answer, passages in negation.items():
+    for answer, frames in negation.items():
         question = f"Is it true that {a} did not {verb.base} the {first}?"
-        add("negation", "negation", pick(passages), question, check(first, "NEGATIVE"), answer)
-
-    two_objects = (f"{a} looked at the {first} and the {second}.", f"{a} asked about the {first} and the {second}.")
-    add("ambiguous-object", "ambiguity", pick(two_objects), it, None, "CLARIFY")
-    add("ambiguous-person", "ambiguity", pick(with_someone(b, first)), named, None, "CLARIFY")
+        add("negation", "negation", fill(pick(frames), first), question, check(first, "NEGATIVE"), answer)
     return rows
 
 
@@ -270,18 +320,39 @@ def generate(
     plan: dict[str, Any] = {"seed": seed, "fractions": dict(fractions), "families": {}}
     splits: Splits = {split: {track: [] for track in TRACKS} for split in fractions}
     for track, count in (("temporal", temporal), ("actions", actions)):
-        for family_id, split in sorted(family_splits(track, count, seed, fractions).items()):
+        assigned = family_splits(track, count, seed, fractions)
+        dev_pool = [f for f, split in family_splits(track, DEV_POOL[track], seed, fractions).items() if split == "dev"]
+        required = required_pairs(dev_pool) if track == "actions" else {}
+        for family_id, split in sorted(assigned.items()):
             plan["families"][family_id] = split
             rng = random.Random(f"{seed}:{family_id}")
             if track == "temporal":
                 rows = temporal_cases(temporal_family(family_id, split, rng), rng)
             else:
-                rows = action_cases(action_family(family_id, split, rng), rng)
+                rows = action_cases(action_family(family_id, split, rng, required.get(family_id, Required())), rng)
             splits[split][track] += [Rendered(r.case, {**r.manifest, "split": split, "track": track}) for r in rows]
     for by_track in splits.values():
         for track, rows in by_track.items():
             by_track[track] = shuffled(rows, seed, key=lambda r: r.case.id)
+    plan["counts"] = _realized(plan["families"], splits)
     return Generated(plan, splits)
+
+
+def _realized(families: Mapping[str, str], splits: Splits) -> dict[str, Any]:
+    """Family and case counts per track and split, with the fraction of families each split got."""
+    counts: dict[str, Any] = {}
+    for track in TRACKS:
+        prefix = "temporal" if track == "temporal" else "action"
+        assigned = [split for family_id, split in families.items() if family_id.startswith(prefix + "-")]
+        counts[track] = {
+            split: {
+                "families": assigned.count(split),
+                "cases": len(splits[split][track]),
+                "fraction": round(assigned.count(split) / len(assigned), 4) if assigned else None,
+            }
+            for split in splits
+        }
+    return counts
 
 
 def audit_generated(generated: Generated, protected: Sequence[Case] = ()) -> dict[str, Any]:

@@ -72,11 +72,15 @@ def held_out(text: str, names: Iterable[str], phrases: Iterable[str]) -> list[st
 
 
 def build_corpus(
-    prefixes: Mapping[str, bytes], held_out_names: Iterable[str], held_out_phrases: Iterable[str]
+    prefixes: Mapping[str, bytes],
+    held_out_names: Iterable[str],
+    held_out_phrases: Iterable[str],
+    held_out_patterns: Mapping[str, re.Pattern[str]] | None = None,
 ) -> tuple[dict[str, list[dict[str, str]]], dict[str, Any]]:
     """Return documents per split and the manifest that records how they were made.
 
-    Held-out names and phrases are removed from training only. A dev story that repeats a training
+    Held-out names, phrases and patterns (reserved verb and object pairs) are removed from training
+    only. A dev story that repeats a training
     story is dropped, so the two splits never share a text.
     """
     names, phrases = sorted(held_out_names), sorted(held_out_phrases)
@@ -91,6 +95,7 @@ def build_corpus(
             text = normalize(story, counts)
             if split == "train":
                 found = held_out(text, names, phrases)
+                found += [f"pair {label}" for label, pattern in (held_out_patterns or {}).items() if pattern.search(text)]
                 if found:
                     removed.update(found)
                     continue

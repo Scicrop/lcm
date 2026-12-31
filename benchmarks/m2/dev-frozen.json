@@ -1,7 +1,10 @@
 {
+  "version": 2,
   "seed": 13,
+  "previous_version_commit": "dc4d1db",
+  "change_reason": "Object pairs differ only in the object; the clear UNKNOWN and the ambiguous person case differ only in one name; two-object passages also appear with the object named and with one object plural; the 10 dev action families cover all six reserved dev pairs.",
   "files": {
     "dev-temporal.jsonl": "8560140aba85f0eeb1dfe3316aefd16f8499d29f501414b9094871196514dc0d",
-    "dev-actions.jsonl": "194994d39ec106524c8d61bceb6bbfaf3d30983a812c19c85f3b6b2a5c92e150"
+    "dev-actions.jsonl": "95351c66a9124412ba38a7b05ddf05ae8ab1578ed5eb221b99762b673389fc89"
   }
 }
