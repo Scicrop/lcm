@@ -121,4 +121,41 @@ The tests check five properties:
 - `L_aux` follows the definition above;
 - A and B from one seed start from the same weights and example order.
 
-With seed 0 on one RTX 3070, A and B started from the same shared weights and the same example order. Both reproduced all 100 targets after reload in 200 updates and 892,562 processed tokens. At the last update, the auxiliary loss of B was 0.0008.
+### M3-03 paired memorization results
+
+The official runs used [commit 01c5b67](https://github.com/Scicrop/lcm/commit/01c5b67e1341675cb9edaa6c360af6b6c132314e) with no tracked changes, model seed 0, data seed 13 and BF16 training on an RTX 3070. Both reports record the same initial shared weights hash, five package hashes and first-pass order.
+
+Each pilot generated all 100 targets exactly after reloading its own saved weights. Both scored 40/40 on RESTORE, 30/30 on PARSE and 30/30 on ANSWER. We checked every 50 updates and stopped each run at its first recorded 100/100.
+
+| Update | Processed tokens | A exact | B exact | B auxiliary loss |
+|---:|---:|---:|---:|---:|
+| 50 | 222,558 | 0 | 0 | 0.140400 |
+| 100 | 445,595 | 31 | 33 | 0.004981 |
+| 150 | 668,852 | 95 | 97 | 0.001181 |
+| 200 | 892,562 | 100 | 99 | 0.008949 |
+| 250 | 1,114,700 | Stopped | 99 | 0.001542 |
+| 300 | 1,338,127 | Stopped | 100 | 0.000499 |
+
+Update 200 is the last shared check. The losses below cover the training microbatches in that update. Exact matches above cover all 100 examples generated from `<BOS>`.
+
+| Decoder loss at update 200 | A | B |
+|---|---:|---:|
+| RESTORE | 0.085839 | 0.079812 |
+| PARSE | 0.038512 | 0.033131 |
+| ANSWER | 0.016946 | 0.012292 |
+| All target tokens | 0.067055 | 0.061297 |
+
+All eight heads had labels at every logged update. Coverage counts how many of the 30 PARSE examples supply a label for each head. Each loss uses just the labeled examples in that update.
+
+| Head | Coverage | Loss at 50 | Loss at 200 | Loss at 300 |
+|---|---:|---:|---:|---:|
+| `intent` | 30/30 | 0.109361 | 0.000906 | 0.001306 |
+| `relation` | 10/30 | 0.126985 | 0.000975 | 0.000249 |
+| `polarity` | 20/30 | 0.078911 | 0.000096 | 0.000408 |
+| `actor` | 20/30 | 0.277678 | 0.000501 | 0.001026 |
+| `object` | 30/30 | 0.327689 | 0.000666 | 0.000029 |
+| `recipient` | 12/30 | 0.018441 | 0.000152 | 0.000017 |
+| `second_actor` | 10/30 | 0.039168 | 0.051563 | 0.000903 |
+| `second_object` | 10/30 | 0.144968 | 0.016733 | 0.000055 |
+
+In an earlier run with local changes, both pilots reached 100/100 at update 200. The stopping point varied across runs. This check establishes memorization. Comparing generalization requires evaluation on unseen examples at matched token budgets.
