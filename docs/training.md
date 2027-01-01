@@ -54,3 +54,41 @@ It writes `model.pt` and `report.json` to a new directory under `runs/`, which G
 On one RTX 3070, the pilot with seed 0 reproduced all 100 targets after reload: RESTORE 40/40, PARSE 30/30 and ANSWER 30/30. It took 250 updates and 1,114,700 processed tokens, in about 30 seconds.
 
 A second run with the same seed needed 200 updates. GPU kernels do not add numbers in a fixed order, so runs with one seed are close but not identical. M3-04 makes the training stream repeatable and tests resumption on CPU.
+
+## Auxiliary targets of Model B
+
+Model B adds heads on the final two encoder layers. `src/lcm/training/targets.py` derives their targets from a PARSE example, reading only its input text and its target. The targets stay on the loss side of training and never enter the model input.
+
+| Head | Kind | Label |
+|---|---|---|
+| `intent` | Class | CHECK_ORDER, CHECK_ACTION or REQUEST_ACTION |
+| `relation` | Class | BEFORE or AFTER, as written. The scorer rewrites AFTER as BEFORE; training does not |
+| `polarity` | Class | POSITIVE or NEGATIVE |
+| `actor`, `object`, `recipient` | Span | First and last input token of the field. In CHECK_ORDER, the first event written |
+| `second_actor`, `second_object` | Span | The second event of CHECK_ORDER |
+
+A span is active only when its value has a unique place in the input:
+- the value is looked up in the question first;
+- when the question does not name it, as with a pronoun, the value is looked up in the passage, so a pronoun points to the name it refers to;
+- the span is skipped when the value is named twice where it is looked up, appears nowhere, or does not start and end on token boundaries;
+- the addressee YOU and empty fields have no span.
+
+RESTORE and ANSWER examples have no auxiliary targets, so a CLARIFY answer never gets a meaning.
+
+```bash
+uv run lcm targets --package data/m3 --output reports/m3/targets.json
+```
+
+On the training set of the package, the 1,280 PARSE examples give:
+
+| Head | Active | Skipped |
+|---|---:|---|
+| `intent` | 1,280 | none |
+| `relation` | 480 | 800 not in the intent |
+| `polarity` | 800 | 480 not in the intent |
+| `actor` | 1,160 | 120 addressee YOU |
+| `object` | 1,280 | none |
+| `recipient` | 240 | 560 empty, 480 not in the intent |
+| `second_actor`, `second_object` | 480 each | 800 not in the intent |
+
+Every active span decodes to its field value. 2,920 spans point into the question and 720 into the passage. No span is skipped for a repeated or missing mention; the tests cover those cases with hand-written examples.

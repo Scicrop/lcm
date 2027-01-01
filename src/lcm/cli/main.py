@@ -19,6 +19,7 @@ from lcm.datasets.package import (
     memorization_set,
     mix_plan,
     mix_stream,
+    open_package,
     restoration_examples,
     sample_batches,
     sha256_file,
@@ -314,6 +315,23 @@ def _memorize(args: argparse.Namespace) -> None:
     print(f"After reload: {result['count']}/{result['total']} exact ({tasks}). Report in {args.output / 'report.json'}")
 
 
+def _targets(args: argparse.Namespace) -> None:
+    from lcm.training.memorization import load_tokenizer
+    from lcm.training.targets import coverage
+
+    manifest = open_package(args.package)
+    report = {
+        "package": {"path": str(args.package), "outputs": manifest["outputs"]},
+        "train": coverage(load_documents(args.package / "train.jsonl"), load_tokenizer(args.package)),
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    for head, row in report["train"]["heads"].items():
+        reasons = ", ".join(f"{reason} {n}" for reason, n in row["skipped"].items()) or "none skipped"
+        print(f"{head:<14} active {row['active']:>5}; {reasons}")
+    print(f"Report written to {args.output}")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lcm", description="Linguistic Core Model tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -375,6 +393,11 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--check-every", type=int, default=50, help="updates between generation checks")
     command.add_argument("--learning-rate", type=float, default=1e-3, help="peak AdamW learning rate")
     command.set_defaults(run=_memorize)
+
+    command = commands.add_parser("targets", help="report the auxiliary targets of Model B on the training set of a package")
+    command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
+    command.add_argument("--output", type=Path, required=True, help="JSON report to write")
+    command.set_defaults(run=_targets)
     return parser
 
 
