@@ -72,7 +72,7 @@ Each contrast changes one thing, and tests check that nothing else changes:
 - **Person.** `ambiguous-person` and the `pronoun` group's `UNKNOWN` passage differ in one name: the same pronoun as the actor makes "she" ambiguous, the other pronoun does not.
 - **Question and number.** One two-object passage is `CLARIFY` with "it", `UNKNOWN` with the object named, and `UNKNOWN` with "it" when the other object is plural.
 
-`lcm evaluate --manifests reports/m2/manifests` adds paired scores, implemented in `src/lcm/evaluation/contrasts.py`. A pair counts only when every member is right: `object_pairs` (both predicted objects), `person_pairs` (both answers) and `object_contrasts` (all three answers). The family and kind come from the private manifests; they never enter the model input.
+`lcm evaluate --manifests reports/m2/manifests` adds paired scores, implemented in `src/lcm/evaluation/contrasts.py`. A pair counts only when every member is right: `object_pairs` (both predicted objects), `person_pairs` (both answers) and `object_contrasts` (all three answers). The family and kind come from the private manifests; they never enter the model input. Report the paired scores next to meaning and evidence scores: a surface rule can pass every object contrast while failing every evidence group, and the person pairs respond to a name spelling cue that the reviews measured.
 
 ### Shortcuts the track rules out
 
@@ -99,7 +99,7 @@ Only the first 100 temporal and the first 50 action families can go to dev. With
 | Version | Commit | Change |
 |---|---|---|
 | 1 | `dc4d1db` | First frozen dev set |
-| 2 | this change | Minimal object and person pairs, two-object contrasts, all six reserved dev pairs. Temporal dev file unchanged |
+| 2 | `fe31a73` | Minimal object and person pairs, two-object contrasts, all six reserved dev pairs. Temporal dev file unchanged |
 
 From the first neural training on, any change to dev makes a new version, so earlier results stay comparable.
 

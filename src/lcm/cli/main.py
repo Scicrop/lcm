@@ -165,6 +165,17 @@ def _cpu_checks(
     for name, cases in splits.items():
         copied = {c.id: Prediction(id=c.id, source="simulated", parse=c.meaning, answer=c.answer) for c in cases}
         contrasts[name] = contrast_scores(cases, copied, manifests)
+        # Packaging receives whole families. Evaluation also supports partial case lists.
+        action_families = {
+            row["family_id"] for row in manifests
+            if row["case_id"] in copied and row.get("track") == "actions"
+        }
+        n = len(action_families)
+        expected_totals = {"object_pairs": 3 * n, "person_pairs": n, "object_contrasts": n}
+        for key, total in expected_totals.items():
+            actual = contrasts[name][key]["total"]
+            if actual != total:
+                failures.append(f"{name}: {key} covers {actual} of {total} expected contrasts")
         failures += [
             f"{name}: reference copy scores {metric['count']}/{metric['total']} on {key}"
             for key, metric in contrasts[name].items()

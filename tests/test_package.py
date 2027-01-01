@@ -225,3 +225,28 @@ def test_package_command_fails_on_a_reserved_pair_in_a_story(tmp_path, small):
     assert main(["package", *args, "--output", str(tmp_path / "out")]) == 2
     forbidden = json.loads((tmp_path / "out" / "manifest.json").read_text())["forbidden"]
     assert any("reserved pair 'open jar'" in entry for entry in forbidden)
+
+
+@pytest.mark.parametrize(
+    ("kind", "metric"),
+    [
+        ("ambiguous-person", "person_pairs"),
+        ("reference-first", "object_pairs"),
+        ("two-objects-plural", "object_contrasts"),
+        (None, "person_pairs"),
+    ],
+)
+def test_package_rejects_incomplete_contrast_metadata(tmp_path, small, kind, metric):
+    args = build_inputs(tmp_path, small)
+    path = tmp_path / "cases" / "manifests" / "train-actions.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    if kind is None:
+        for row in rows:
+            del row["kind"]
+    else:
+        del next(row for row in rows if row["kind"] == kind)["kind"]
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    output = tmp_path / "out"
+    assert main(["package", *args, "--output", str(output)]) == 2
+    errors = json.loads((output / "manifest.json").read_text(encoding="utf-8"))["forbidden"]
+    assert any(f"train: {metric} covers" in error for error in errors)

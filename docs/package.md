@@ -66,6 +66,7 @@ The build writes the manifest, then exits with code 2 if `forbidden` is not empt
 - No text is shared between train and dev, with hidden phrases put back. Dev passages identical to a training passage are dropped and counted (3 on the first run).
 - The M1 benchmark still gives `benchmarks/m1/expected_report.json`.
 - Copies of the reference labels score 100% on the train, dev and protected cases, and on every paired score of train and dev. This checks the software, not the English.
+- Each action family gives 3 object pairs, 1 person pair and 1 object contrast. A manifest row missing its kind would drop a pair from the score, so the build fails when a total differs.
 
 The keyword rule is scored again on the same files for reference. Its intent scores are 1,236/1,280 on train, 311/320 on dev, 90/90 on M1, 7/11 on the controls and 18/22 on the second writer. Its meaning score is 0 on all of them.
 
