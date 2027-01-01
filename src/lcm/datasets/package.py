@@ -10,6 +10,7 @@ import hashlib
 import json
 import random
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ PASSAGE_TOKENS = 192  # room is left for the tag and the masks within MAX_INPUT
 WORDS_PER_SPAN = 20  # one hidden phrase for every 20 words of a passage
 SPAN_WORDS = (1, 4)
 MEMORIZATION = {"RESTORE": 40, "PARSE": 30, "ANSWER": 30}
+PACKAGE_OUTPUTS = ("train.jsonl", "dev.jsonl", "memorization.jsonl", "samples.json", "tokenizer.json")
 MASK = "<MASK>"
 
 _SENTENCE = re.compile(r"\S.*?(?:[.!?]+[\"')]*(?=\s)|\Z)", re.DOTALL)
@@ -280,7 +282,10 @@ def open_package(directory: Path) -> dict[str, Any]:
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest["forbidden"]:
         raise InputError(f"{directory} failed {len(manifest['forbidden'])} checks, first: {manifest['forbidden'][0]}")
-    for name, digest in manifest["outputs"].items():
+    outputs = manifest.get("outputs")
+    if not isinstance(outputs, dict) or set(outputs) != set(PACKAGE_OUTPUTS):
+        raise InputError(f"{directory} must list hashes for exactly the five package outputs")
+    for name, digest in outputs.items():
         if sha256_file(directory / name) != digest:
             raise InputError(f"{directory / name} differs from the hash in its manifest")
     return manifest
@@ -289,7 +294,13 @@ def open_package(directory: Path) -> dict[str, Any]:
 def memorization_rows(directory: Path, manifest: Mapping[str, Any]) -> list[Example]:
     """The memorization examples, each identical to a row of the training file."""
     rows = load_documents(directory / "memorization.jsonl")
-    if [row["id"] for row in rows] != manifest["memorization"]:
+    ids = [row["id"] for row in rows]
+    if len(set(ids)) != len(ids):
+        raise InputError(f"{directory / 'memorization.jsonl'} has duplicate IDs")
+    counts = Counter(row["task"] for row in rows)
+    if counts != MEMORIZATION:
+        raise InputError(f"memorization set has {dict(counts)}, needs {MEMORIZATION}")
+    if ids != manifest.get("memorization"):
         raise InputError(f"{directory / 'memorization.jsonl'} does not list the IDs of its manifest")
     train = {row["id"]: row for row in load_documents(directory / "train.jsonl")}
     outside = [row["id"] for row in rows if train.get(row["id"]) != row]

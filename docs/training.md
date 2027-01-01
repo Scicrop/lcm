@@ -37,11 +37,12 @@ uv run lcm memorize --package data/m3 --output runs/m3-01-a-seed0 --seed 0 --dev
 
 The command builds the model from scratch and trains it on `memorization.jsonl`. It stops when greedy generation reproduces all 100 targets, or after `--max-updates` updates. It then saves the model, reloads it and generates again. Generation starts from `<BOS>` alone, with no reference tokens supplied, and compares token IDs through `<EOS>` within 64 tokens. `<MASK>` separators in restoration targets are single tokens, so they are compared like any other token.
 
-Before training, the command refuses a package in four cases:
-- its manifest lists a failed check;
-- a file differs from its recorded hash;
-- the memorization IDs differ from the manifest;
-- a memorization row is not identical to a training row.
+Before training, the loader checks the package and the sample independently.
+
+- The manifest must have an empty list of failed checks and hashes for exactly the five package outputs.
+- Each file must match its recorded hash.
+- The sample must contain 100 distinct IDs in manifest order, with 40 RESTORE, 30 PARSE and 30 ANSWER examples.
+- Each sample row must match the full training row for that ID.
 
 It writes `model.pt` and `report.json` to a new directory under `runs/`, which Git ignores. The report records:
 - the package hashes, the code revision and the software versions;

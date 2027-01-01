@@ -147,7 +147,38 @@ def _rewrite(package, name, change):
     path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
     manifest = json.loads((package / "manifest.json").read_text())
     manifest["outputs"][name] = sha256_file(path)
+    if name == "memorization.jsonl":
+        manifest["memorization"] = [row["id"] for row in rows]
     (package / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_memorize_rejects_a_missing_output_hash(package, tmp_path, capsys):
+    path = package / "manifest.json"
+    manifest = json.loads(path.read_text())
+    del manifest["outputs"]["tokenizer.json"]
+    path.write_text(json.dumps(manifest))
+    assert _memorize(package, tmp_path / "run") == 2
+    assert "five package outputs" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [("short", "memorization set has"), ("duplicate", "duplicate IDs"), ("wrong-mix", "memorization set has")],
+)
+def test_memorize_checks_sample_even_when_manifest_agrees(package, tmp_path, capsys, case, message):
+    def change(rows):
+        if case == "short":
+            rows.pop()
+        elif case == "duplicate":
+            rows[0] = next(row for row in rows[1:] if row["task"] == rows[0]["task"])
+        else:
+            ids = {row["id"] for row in rows}
+            train = (json.loads(line) for line in (package / "train.jsonl").read_text().splitlines())
+            rows[0] = next(row for row in train if row["task"] != rows[0]["task"] and row["id"] not in ids)
+
+    _rewrite(package, "memorization.jsonl", change)
+    assert _memorize(package, tmp_path / "run") == 2
+    assert message in capsys.readouterr().err
 
 
 def test_memorize_rejects_a_changed_file(package, tmp_path, capsys):

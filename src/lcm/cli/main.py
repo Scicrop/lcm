@@ -12,6 +12,7 @@ from lcm.datasets.corpus import FILES, build_corpus, fetch_prefix, load_document
 from lcm.datasets.package import (
     BUDGET,
     MEMORIZATION,
+    PACKAGE_OUTPUTS,
     SHARES,
     case_examples,
     count_tokens,
@@ -280,10 +281,7 @@ def _package(args: argparse.Namespace) -> None:
         "case_audit": case_audit,
         "checks": checks,
         "forbidden": forbidden,
-        "outputs": {
-            name: sha256_file(args.output / name)
-            for name in ("train.jsonl", "dev.jsonl", "memorization.jsonl", "samples.json", "tokenizer.json")
-        },
+        "outputs": {name: sha256_file(args.output / name) for name in PACKAGE_OUTPUTS},
     }
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     for split, by_task in counts.items():
