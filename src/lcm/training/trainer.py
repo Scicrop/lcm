@@ -151,6 +151,22 @@ class Trainer:
         self.updates = 0
         self.tokens = 0
 
+    def state_dict(self) -> dict[str, Any]:
+        """Everything a resumed run needs besides the model weights and the data stream."""
+        return {
+            "optimizer": self.optimizer.state_dict(),
+            "scheduler": self.scheduler.state_dict(),
+            "scaler": self.scaler.state_dict(),
+            "updates": self.updates,
+            "tokens": self.tokens,
+        }
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.scheduler.load_state_dict(state["scheduler"])
+        self.scaler.load_state_dict(state["scaler"])
+        self.updates, self.tokens = state["updates"], state["tokens"]
+
     def update(self, microbatches: Iterator[list[Encoded]]) -> dict[str, Any]:
         """One optimizer update over microbatches holding `tokens_per_update` processed tokens. Returns
         the decoder loss per target token, overall and by task, and for Model B the loss and the

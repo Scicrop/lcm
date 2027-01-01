@@ -330,6 +330,40 @@ def _targets(args: argparse.Namespace) -> None:
     print(f"Report written to {args.output}")
 
 
+def _train(args: argparse.Namespace) -> None:
+    from dataclasses import replace
+
+    import torch
+
+    from lcm.model.transformer import SIZES
+    from lcm.training.memorization import load_tokenizer
+    from lcm.training.run import train
+    from lcm.training.trainer import TrainingConfig
+
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    vocab = load_tokenizer(args.package).get_vocab_size()
+    config = replace(SIZES[args.size], vocab_size=vocab, auxiliary_heads=args.version == "B")
+    training = TrainingConfig(learning_rate=args.learning_rate, auxiliary_weight=args.auxiliary_weight)
+    result = train(
+        args.package, args.output, config, args.version, args.seed, device, training, args.checkpoints,
+        save_every=args.save_every, log_every=args.log_every, stop_after=args.stop_after, resume=args.resume,
+    )
+    state = "finished" if result["done"] else "stopped; continue with --resume"
+    print(f"Model {args.version}: {result['updates']} updates, {result['tokens']:,} processed tokens, {state}")
+    for task, row in result["mix"].items():
+        print(f"  {task}: {row['examples']:,} examples ({row['unique']:,} distinct), {row['share']:.1%} of processed tokens")
+    print(f"  stream hash {result['stream_hash']}")
+
+
+def _pair(args: argparse.Namespace) -> None:
+    from lcm.training.run import compare_pair
+
+    problems = compare_pair(args.first, args.second)
+    if problems:
+        raise InputError("not a fair pair:\n  " + "\n  ".join(problems))
+    print(f"{args.first} and {args.second} share starting weights, settings and the stream at every logged update")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lcm", description="Linguistic Core Model tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -393,6 +427,27 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--check-every", type=int, default=50, help="updates between generation checks")
     command.add_argument("--learning-rate", type=float, default=1e-3, help="peak AdamW learning rate")
     command.set_defaults(run=_memorize)
+
+    command = commands.add_parser("train", help="train Model A or B on the training stream of a package, with checkpoints")
+    command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
+    command.add_argument("--output", type=Path, required=True, help="run directory: new, or the one to resume")
+    command.add_argument("--size", choices=["pilot", "reference"], default="pilot", help="model size")
+    command.add_argument("--version", choices=["A", "B"], default="A", help="A, or B with the auxiliary heads")
+    command.add_argument("--seed", type=int, required=True, help="model seed; the data order uses the seed of the package")
+    command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
+    command.add_argument("--checkpoints", type=int, nargs="+", default=[10_000_000, BUDGET], help="processed tokens to save at; the last ends the run")
+    command.add_argument("--learning-rate", type=float, default=1e-3, help="peak AdamW learning rate")
+    command.add_argument("--auxiliary-weight", type=float, default=0.2, help="weight of the auxiliary loss of B")
+    command.add_argument("--save-every", type=int, default=500, help="updates between saves of last.pt")
+    command.add_argument("--log-every", type=int, default=50, help="updates between log rows")
+    command.add_argument("--stop-after", type=int, help="stop after this many updates, saving last.pt")
+    command.add_argument("--resume", action="store_true", help="continue the run in --output from last.pt")
+    command.set_defaults(run=_train)
+
+    command = commands.add_parser("pair", help="check that two runs of lcm train are a fair A/B pair")
+    command.add_argument("first", type=Path, help="run directory")
+    command.add_argument("second", type=Path, help="run directory")
+    command.set_defaults(run=_pair)
 
     command = commands.add_parser("targets", help="report the auxiliary targets of Model B on the training set of a package")
     command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")

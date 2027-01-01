@@ -159,3 +159,47 @@ All eight heads had labels at every logged update. Coverage counts how many of t
 | `second_object` | 10/30 | 0.144968 | 0.016733 | 0.000055 |
 
 In an earlier run with local changes, both pilots reached 100/100 at update 200. The stopping point varied across runs. This check establishes memorization. Comparing generalization requires evaluation on unseen examples at matched token budgets.
+
+## Training stream and resumption
+
+`lcm train` trains A or B on the full training set of a package. The order comes from `mix_stream` with the data seed of the package (13), kept apart from the model seed. Microbatches are runs of 8 consecutive examples of the stream.
+
+- **Sample check.** Before training, the command checks that the stream reproduces the 4 batches of `samples.json`: example IDs, input token IDs and target token IDs.
+- **Updates.** An optimizer update gathers microbatches until they hold 4,096 processed tokens. Processed tokens count input and target tokens without padding, with the target `<EOS>` included.
+- **Mix.** The mix is tracked by task: processed examples, distinct examples, repeats, input and target tokens, and their share of processed tokens.
+- **Running hash.** A running SHA-256 hash covers every processed example ID and every update boundary. It goes into each log row and each checkpoint.
+- **Learning rate.** The cosine schedule spans `ceil(budget / 4096)` updates.
+
+```bash
+uv run lcm train --package data/m3 --output runs/pilot-a-seed0 --version A --seed 0 --device cuda:1
+uv run lcm train --package data/m3 --output runs/pilot-b-seed0 --version B --seed 0 --device cuda:1
+uv run lcm pair runs/pilot-a-seed0 runs/pilot-b-seed0
+```
+
+The run ends at the last value of `--checkpoints`, which defaults to 10 and 30 million processed tokens. At the first update boundary past each value, the command saves `checkpoint-<tokens>.pt` and adds a log row with the mix. Every `--save-every` updates, and when the run stops, it saves `last.pt`.
+
+A checkpoint holds the model in the layout `load_model` reads, plus:
+- the optimizer, scheduler and gradient scaler state;
+- the update and token counters;
+- the stream position, counters and running hash;
+- the CPU and CUDA random states;
+- the settings.
+
+`--resume` continues a run from `last.pt`:
+- it refuses a package, configuration, seed or precision other than the one the checkpoint records;
+- it replays the stream up to the saved position and checks its counters;
+- it drops log rows written after the save.
+
+`lcm pair` checks that two runs are a fair A/B pair. They need:
+- the same initial shared weights hash;
+- the same training settings, seeds, precision, package and checkpoint list;
+- the same model size;
+- at every logged update and checkpoint, the same token count and stream hash.
+
+The CPU tests cover four cases, with small token budgets standing in for the 10M and 30M checkpoints:
+- a run stopped after 3 updates and resumed matches an uninterrupted run: counters, stream hash, logs, and the weights of every checkpoint;
+- a restored stream gives the same next batch;
+- A, B and a run with another model seed all see the same stream;
+- resuming with another package or other settings is refused.
+
+On the real package, short A and B runs with checkpoints at 200,000 and 400,000 tokens took 93 updates and 400,857 processed tokens each. They formed a valid pair. The mix came out at 40.0, 30.0 and 30.0% of processed tokens. An A run stopped at update 30 and resumed ended with the same stream hash as the uninterrupted run.
