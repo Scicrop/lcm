@@ -4,10 +4,15 @@ Only the `input` text of an example reaches the encoder. The decoder reads <BOS>
 shifted by one, and the loss covers every target token, the final <EOS> included, never padding.
 An optimizer update gathers microbatches until they hold `tokens_per_update` processed tokens:
 input plus target tokens without padding, the unit of the data package.
+
+Model B adds the auxiliary heads: L_B = L_dec + weight * L_aux. L_dec is the mean loss per target
+token of the update. L_aux is the mean, over the heads with at least one label in the update, of
+each head's mean loss over its labeled examples; it is zero when no head has a label.
 """
 
 import math
 import random
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,7 +21,9 @@ import torch
 import torch.nn.functional as F
 from tokenizers import Tokenizer
 
+from lcm.model.semantic_heads import HeadOutputs
 from lcm.model.transformer import BOS, EOS, PAD, Transformer, greedy
+from lcm.training.targets import CLASSES, HEADS, NONE, SPANS, Targets, auxiliary_targets
 
 IGNORE = -100  # label of a padded target position
 
@@ -29,6 +36,7 @@ class TrainingConfig:
     max_gradient_norm: float = 1.0
     microbatch_examples: int = 8
     tokens_per_update: int = 4096
+    auxiliary_weight: float = 0.2
 
 
 @dataclass(frozen=True)
@@ -37,13 +45,20 @@ class Encoded:
     task: str
     input_ids: list[int]
     target_ids: list[int]  # ends with <EOS>
+    targets: Targets = NONE  # auxiliary targets, used by the loss of Model B only
 
 
-def encode(examples: Sequence[dict[str, Any]], tokenizer: Tokenizer) -> list[Encoded]:
+def encode(examples: Sequence[dict[str, Any]], tokenizer: Tokenizer, auxiliary: bool = False) -> list[Encoded]:
     inputs = tokenizer.encode_batch([example["input"] for example in examples])
     targets = tokenizer.encode_batch([example["target"] for example in examples])
     return [
-        Encoded(example["id"], example["task"], source.ids, [*target.ids, EOS])
+        Encoded(
+            example["id"],
+            example["task"],
+            source.ids,
+            [*target.ids, EOS],
+            auxiliary_targets(example, tokenizer) if auxiliary else NONE,
+        )
         for example, source, target in zip(examples, inputs, targets, strict=True)
     ]
 
@@ -59,6 +74,25 @@ def collate(batch: Sequence[Encoded], device: torch.device) -> tuple[torch.Tenso
     decoder_ids = _pad([[BOS, *e.target_ids[:-1]] for e in batch], PAD, device)
     labels = _pad([e.target_ids for e in batch], IGNORE, device)
     return input_ids, decoder_ids, labels
+
+
+def auxiliary_labels(batch: Sequence[Encoded], device: torch.device) -> dict[str, torch.Tensor]:
+    """Per head, the class index or the first and last token of each example, IGNORE when absent."""
+    labels = {head: [e.targets.classes.get(head, IGNORE) for e in batch] for head in CLASSES}
+    labels |= {head: [list(e.targets.spans.get(head, (IGNORE, IGNORE))) for e in batch] for head in SPANS}
+    return {head: torch.tensor(rows, dtype=torch.long, device=device) for head, rows in labels.items()}
+
+
+def head_losses(outputs: HeadOutputs, labels: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """The summed loss of each head over its labeled examples. A span example scores the mean of
+    its first and last token losses."""
+    losses = {head: F.cross_entropy(outputs["classes"][head], labels[head], ignore_index=IGNORE, reduction="sum") for head in CLASSES}
+    for head in SPANS:
+        scores = outputs["spans"][head]
+        losses[head] = sum(
+            F.cross_entropy(scores[..., edge], labels[head][:, edge], ignore_index=IGNORE, reduction="sum") for edge in (0, 1)
+        ) / 2
+    return losses
 
 
 def processed_tokens(batch: Sequence[Encoded]) -> int:
@@ -117,33 +151,60 @@ class Trainer:
         self.updates = 0
         self.tokens = 0
 
-    def update(self, microbatches: Iterator[list[Encoded]]) -> dict[str, float]:
-        """One optimizer update: the mean loss per target token over the microbatches it used."""
+    def update(self, microbatches: Iterator[list[Encoded]]) -> dict[str, Any]:
+        """One optimizer update over microbatches holding `tokens_per_update` processed tokens. Returns
+        the decoder loss per target token, overall and by task, and for Model B the loss and the
+        number of labeled examples of each head."""
+        batches, tokens = [], 0
+        while tokens < self.config.tokens_per_update:
+            batches.append(next(microbatches))
+            tokens += processed_tokens(batches[-1])
+        examples = [e for batch in batches for e in batch]
+        targets = sum(len(e.target_ids) for e in examples)
+        heads = self.model.heads is not None
+        counts = Counter(head for e in examples for head in [*e.targets.classes, *e.targets.spans]) if heads else Counter()
+        active = [head for head in HEADS if counts[head]]
+        task_loss: Counter[str] = Counter()
+        task_tokens = Counter({task: 0 for task in sorted({e.task for e in examples})})
+        head_loss: Counter[str] = Counter()
+
         self.model.train()
         self.optimizer.zero_grad(set_to_none=True)
-        tokens = targets = 0
-        total = 0.0
-        while tokens < self.config.tokens_per_update:
-            batch = next(microbatches)
+        for batch in batches:
             input_ids, decoder_ids, labels = collate(batch, self.device)
             with torch.autocast(self.device.type, dtype=self.dtype, enabled=self.dtype is not None):
-                logits = self.model(input_ids, decoder_ids)
-            loss = token_loss(logits, labels)
+                if heads:
+                    logits, outputs = self.model.forward_with_heads(input_ids, decoder_ids)
+                else:
+                    logits = self.model(input_ids, decoder_ids)
+            per_token = F.cross_entropy(logits.float().transpose(1, 2), labels, ignore_index=IGNORE, reduction="none")
+            loss = per_token.sum() / targets
+            for e, row in zip(batch, per_token.sum(1).tolist(), strict=True):
+                task_loss[e.task] += row
+                task_tokens[e.task] += len(e.target_ids)
+            if heads:
+                sums = head_losses(outputs, auxiliary_labels(batch, self.device))
+                for head in active:
+                    head_loss[head] += sums[head].item()
+                if active:
+                    loss = loss + self.config.auxiliary_weight * sum(sums[h] / counts[h] for h in active) / len(active)
             self.scaler.scale(loss).backward()
-            total += loss.item()
-            tokens += processed_tokens(batch)
-            targets += int(labels.ne(IGNORE).sum())
         self.scaler.unscale_(self.optimizer)
-        for p in self.model.parameters():
-            if p.grad is not None:
-                p.grad.div_(targets)
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.max_gradient_norm)
         self.scaler.step(self.optimizer)
         self.scaler.update()
         self.scheduler.step()
         self.updates += 1
         self.tokens += tokens
-        return {"loss": total / targets, "tokens": tokens}
+        result: dict[str, Any] = {
+            "loss": sum(task_loss.values()) / targets,
+            "tokens": tokens,
+            "tasks": {task: task_loss[task] / n for task, n in task_tokens.items()},
+        }
+        if heads:
+            result["auxiliary"] = sum(head_loss[h] / counts[h] for h in active) / len(active) if active else 0.0
+            result["heads"] = {head: {"loss": head_loss[head] / counts[head], "labeled": counts[head]} for head in active}
+        return result
 
 
 @torch.no_grad()
@@ -196,7 +257,12 @@ def memorize(
         step = trainer.update(stream)
         if trainer.updates % check_every == 0 or trainer.updates == max_updates:
             result = exact_matches(trainer.model, examples, tokenizer, trainer.device)
-            history.append({"update": trainer.updates, "tokens": trainer.tokens, "loss": round(step["loss"], 6), "exact": result["count"]})
+            row = {"update": trainer.updates, "tokens": trainer.tokens, "loss": round(step["loss"], 6), "exact": result["count"]}
+            row["tasks"] = {task: round(value, 6) for task, value in step["tasks"].items()}
+            if "heads" in step:
+                row["auxiliary"] = round(step["auxiliary"], 6)
+                row["heads"] = {h: {"loss": round(v["loss"], 6), "labeled": v["labeled"]} for h, v in step["heads"].items()}
+            history.append(row)
             log(f"update {trainer.updates}: loss {step['loss']:.4f}, exact {result['count']}/{result['total']}")
             if result["count"] == result["total"]:
                 break

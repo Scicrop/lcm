@@ -6,11 +6,13 @@ pre-normalization and learned positions. One token table serves as the encoder i
 input and the output projection.
 """
 
+import hashlib
 from dataclasses import dataclass
 
 import torch
 from torch import nn
 
+from lcm.model.semantic_heads import HeadOutputs, SemanticHeads
 from lcm.tokenizer.bpe import MAX_INPUT, MAX_TARGET, VOCAB_SIZE
 
 PAD, BOS, EOS = 0, 1, 2  # ids fixed by the order of SPECIAL_TOKENS
@@ -27,6 +29,7 @@ class ModelConfig:
     max_input: int = MAX_INPUT
     max_target: int = MAX_TARGET
     dropout: float = 0.1
+    auxiliary_heads: bool = False  # Model B
 
 
 SIZES = {
@@ -56,15 +59,24 @@ class Transformer(nn.Module):
         self.dropout = nn.Dropout(config.dropout)
         for table in (self.tokens, self.input_positions, self.target_positions):
             nn.init.normal_(table.weight, std=0.02)
+        # Built last, so A and B built from one seed start with the same shared weights.
+        self.heads = SemanticHeads(width) if config.auxiliary_heads else None
 
-    def encode(self, input_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """The encoder output and the padding mask the decoder needs to ignore padded inputs."""
+    def encoder_states(self, input_ids: torch.Tensor) -> tuple[list[torch.Tensor], torch.Tensor]:
+        """The output of every encoder layer, and the padding mask of the input."""
         padding = input_ids.eq(PAD)
         positions = torch.arange(input_ids.size(1), device=input_ids.device)
         hidden = self.dropout(self.tokens(input_ids) + self.input_positions(positions))
+        states = []
         for layer in self.encoder:
             hidden = layer(hidden, src_key_padding_mask=padding)
-        return self.encoder_norm(hidden), padding
+            states.append(hidden)
+        return states, padding
+
+    def encode(self, input_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """The encoder output and the padding mask the decoder needs to ignore padded inputs."""
+        states, padding = self.encoder_states(input_ids)
+        return self.encoder_norm(states[-1]), padding
 
     def decode(self, decoder_ids: torch.Tensor, memory: torch.Tensor, padding: torch.Tensor) -> torch.Tensor:
         """Logits for the next token at every decoder position. Padding sits only after the target,
@@ -81,10 +93,29 @@ class Transformer(nn.Module):
         memory, padding = self.encode(input_ids)
         return self.decode(decoder_ids, memory, padding)
 
+    def forward_with_heads(self, input_ids: torch.Tensor, decoder_ids: torch.Tensor) -> tuple[torch.Tensor, HeadOutputs]:
+        """Decoder logits and the predictions of the auxiliary heads. The heads read the final two
+        encoder layers; the decoder never sees their predictions."""
+        if self.heads is None:
+            raise ValueError("this model has no auxiliary heads")
+        states, padding = self.encoder_states(input_ids)
+        logits = self.decode(decoder_ids, self.encoder_norm(states[-1]), padding)
+        return logits, self.heads(states[-2:], padding)
 
-def parameter_count(model: nn.Module) -> int:
+
+def parameter_count(model: nn.Module | None) -> int:
     """Each tensor once, so the shared token table counts once."""
-    return sum(p.numel() for p in model.parameters())
+    return 0 if model is None else sum(p.numel() for p in model.parameters())
+
+
+def shared_weights(model: Transformer) -> str:
+    """A hash of every weight A and B share, that is, all but the auxiliary heads."""
+    digest = hashlib.sha256()
+    for name, tensor in model.state_dict().items():
+        if not name.startswith("heads."):
+            digest.update(name.encode())
+            digest.update(tensor.detach().float().cpu().numpy().tobytes())
+    return digest.hexdigest()
 
 
 @torch.no_grad()

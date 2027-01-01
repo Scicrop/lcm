@@ -1,5 +1,9 @@
-"""M3-01: train a model from scratch on the 100 memorization examples of a data package, save it,
-reload it and check that greedy generation reproduces every target."""
+"""M3-01 and M3-03: train Model A or B from scratch on the 100 memorization examples of a data
+package, save it, reload it and check that greedy generation reproduces every target.
+
+A and B built from one seed start from the same shared weights and see the examples in the same
+order. B adds the auxiliary heads to the loss; generation uses the decoder alone, so the heads
+play no part in the check."""
 
 import platform
 import subprocess
@@ -12,8 +16,9 @@ from tokenizers import Tokenizer
 
 from lcm.datasets.package import memorization_rows, open_package
 from lcm.evaluation.records import InputError
-from lcm.model.transformer import BOS, EOS, PAD, SIZES, Transformer, parameter_count
+from lcm.model.transformer import BOS, EOS, PAD, SIZES, Transformer, parameter_count, shared_weights
 from lcm.training.checkpoint import load_model, save_model
+from lcm.training.targets import coverage
 from lcm.training.trainer import Encoded, Trainer, TrainingConfig, encode, epochs, exact_matches, memorize
 
 
@@ -37,6 +42,7 @@ def run(
     package: Path,
     output: Path,
     size: str,
+    version: str,
     seed: int,
     device: torch.device,
     max_updates: int,
@@ -46,18 +52,23 @@ def run(
     manifest = open_package(package)
     rows = memorization_rows(package, manifest)
     tokenizer = load_tokenizer(package)
-    examples = encode(rows, tokenizer)
-    config = replace(SIZES[size], vocab_size=tokenizer.get_vocab_size())
+    auxiliary = version == "B"
+    examples = encode(rows, tokenizer, auxiliary=auxiliary)
+    config = replace(SIZES[size], vocab_size=tokenizer.get_vocab_size(), auxiliary_heads=auxiliary)
 
     torch.manual_seed(seed)
     model = Transformer(config).to(device)
+    initial = shared_weights(model)
     trainer = Trainer(model, training, max_updates, device)
     history = memorize(trainer, examples, tokenizer, seed, max_updates, check_every)
 
     settings = {
         "size": size,
+        "version": version,
         "model": asdict(config),
         "parameters": parameter_count(model),
+        "auxiliary_parameters": parameter_count(model.heads),
+        "initial_shared_weights": initial,
         "training": asdict(training),
         "seed": seed,
         "max_updates": max_updates,
@@ -77,6 +88,7 @@ def run(
             "device": torch.cuda.get_device_name(device) if device.type == "cuda" else platform.processor() or "cpu",
         },
         "order": {"seed": seed, "first_pass": [e.id for e in _first_pass(examples, seed, training.microbatch_examples)]},
+        "coverage": coverage(rows, tokenizer)["heads"] if auxiliary else None,
         "updates": trainer.updates,
         "processed_tokens": trainer.tokens,
         "history": history,

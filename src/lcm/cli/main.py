@@ -304,12 +304,12 @@ def _memorize(args: argparse.Namespace) -> None:
     if args.output.exists():
         raise InputError(f"{args.output} exists; use a new directory for each run")
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    training = TrainingConfig(learning_rate=args.learning_rate)
-    report = run(args.package, args.output, args.size, args.seed, device, args.max_updates, args.check_every, training)
+    training = TrainingConfig(learning_rate=args.learning_rate, auxiliary_weight=args.auxiliary_weight)
+    report = run(args.package, args.output, args.size, args.version, args.seed, device, args.max_updates, args.check_every, training)
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     result = report["exact_after_reload"]
     tasks = ", ".join(f"{task} {row['count']}/{row['total']}" for task, row in result["by_task"].items())
-    print(f"{report['parameters']:,} parameters, {report['updates']} updates, {report['processed_tokens']:,} processed tokens")
+    print(f"Model {report['version']}: {report['parameters']:,} parameters ({report['auxiliary_parameters']:,} in auxiliary heads), {report['updates']} updates, {report['processed_tokens']:,} processed tokens")
     print(f"After reload: {result['count']}/{result['total']} exact ({tasks}). Report in {args.output / 'report.json'}")
 
 
@@ -381,10 +381,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     command.set_defaults(run=_package)
 
-    command = commands.add_parser("memorize", help="train a model from scratch on the memorization set of a package")
+    command = commands.add_parser("memorize", help="train Model A or B from scratch on the memorization set of a package")
     command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
     command.add_argument("--output", type=Path, required=True, help="new directory for the model and the report")
     command.add_argument("--size", choices=["pilot", "reference"], default="pilot", help="model size")
+    command.add_argument("--version", choices=["A", "B"], default="A", help="A, or B with the auxiliary heads")
+    command.add_argument("--auxiliary-weight", type=float, default=0.2, help="weight of the auxiliary loss of B")
     command.add_argument("--seed", type=int, required=True, help="seed for the initial weights and the example order")
     command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
     command.add_argument("--max-updates", type=int, default=2000, help="stop after this many optimizer updates")

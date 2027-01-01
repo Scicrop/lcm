@@ -93,3 +93,32 @@ On the training set of the package, the 1,280 PARSE examples give:
 | `second_actor`, `second_object` | 480 each | 800 not in the intent |
 
 Every active span decodes to its field value. 2,920 spans point into the question and 720 into the passage. No span is skipped for a repeated or missing mention; the tests cover those cases with hand-written examples.
+
+## Model B
+
+`src/lcm/model/semantic_heads.py` holds the heads. They read the outputs of the final two encoder layers, joined and normalized:
+- each classifier reads the mean over the real input tokens;
+- each span head scores every input token as the first and the last token of its field, and padded tokens never win.
+
+The heads add 9,745 parameters to the pilot, for 7,455,761 in all. They are built after the shared layers, so A and B built from one seed start from the same shared weights. The report records a hash of those weights as `initial_shared_weights`. The decoder never sees the predictions of the heads, and generation uses the decoder alone.
+
+The loss of B is `L_B = L_dec + 0.2 * L_aux`:
+- `L_dec` is the decoder loss of A, the mean per target token of the update;
+- `L_aux` is the mean over the heads with at least one label in the update of each head's mean loss over its labeled examples;
+- a span example scores the mean of its first and last token losses;
+- `L_aux` is zero when no head has a label, as in an update of RESTORE and ANSWER examples only.
+
+```bash
+uv run lcm memorize --package data/m3 --output runs/m3-03-b-seed0 --version B --seed 0 --device cuda:1
+```
+
+For B, the report adds the auxiliary parameter count and the coverage of each head on the 100 examples. At each check, the history records the decoder loss by task, and the loss and the number of labeled examples of each head.
+
+The tests check five properties:
+- with weight 0, B gives the decoder logits, the loss and the shared gradients of A;
+- active heads send gradients into the encoder and not into the decoder;
+- unlabeled examples change nothing;
+- `L_aux` follows the definition above;
+- A and B from one seed start from the same weights and example order.
+
+With seed 0 on one RTX 3070, A and B started from the same shared weights and the same example order. Both reproduced all 100 targets after reload in 200 updates and 892,562 processed tokens. At the last update, the auxiliary loss of B was 0.0008.
