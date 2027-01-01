@@ -75,6 +75,8 @@ The supplied predictions are simulated and contain [known errors](./benchmarks/m
 
 `uv run lcm corpus --output data/corpus` fetches the restoration stories, and `uv run lcm tokenizer --corpus data/corpus --cases reports/m2 --output data/tokenizer` trains the tokenizer on training text only. See [corpus and tokenizer](./docs/tokenizer.md). `uv run lcm package --corpus data/corpus --cases reports/m2 --tokenizer data/tokenizer --output data/m3 --seed 13` builds the M3 training and development examples, the training mix and the memorization set, and runs the CPU checks. See [M3 data package](./docs/package.md).
 
+`uv run lcm memorize --package data/m3 --output runs/m3-01-a-seed0 --seed 0` trains the pilot from scratch on the 100 memorization examples and checks that it reproduces every target after reloading. PyTorch is in the default `train` dependency group; `uv sync --no-group train` installs the evaluation tools without it. See [model and training](./docs/training.md).
+
 ## First milestones
 
 1. **Build the scoring tests.** Start with 100 reviewed examples. Verify that the scorer can recognize a correct interpretation even when the answer is wrong.

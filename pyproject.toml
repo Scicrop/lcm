@@ -15,6 +15,13 @@ lcm = "lcm.cli.main:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+train = [
+    "numpy>=2",
+    "torch>=2.16,<3",
+]
+
+[tool.uv]
+default-groups = ["dev", "train"]
 
 [build-system]
 requires = ["hatchling"]

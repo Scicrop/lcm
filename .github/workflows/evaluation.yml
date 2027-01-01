@@ -15,12 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: uv sync --locked
-      - run: uv run lcm --help
-      - run: uv run pytest
+      - run: uv sync --locked --no-group train
+      - name: Install the CPU build of the locked PyTorch
+        run: |
+          uv export --locked --only-group train --no-hashes --no-annotate | grep -E '^(torch|numpy)==' > train-cpu.txt
+          uv pip install -r train-cpu.txt --torch-backend cpu
+      - run: uv run --no-sync lcm --help
+      - run: uv run --no-sync pytest
       - name: Score the simulated predictions
         run: |
-          uv run lcm evaluate \
+          uv run --no-sync lcm evaluate \
             --cases benchmarks/m1/cases.jsonl \
             --predictions benchmarks/m1/predictions.jsonl \
             --output reports/m1.json

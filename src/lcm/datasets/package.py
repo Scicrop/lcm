@@ -6,14 +6,18 @@ passage and the question for a case, or a story passage with hidden phrases for 
 and story IDs stay in the record next to the text, never inside it.
 """
 
+import hashlib
+import json
 import random
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from tokenizers import Tokenizer
 
-from lcm.evaluation.records import Case
+from lcm.datasets.corpus import load_documents
+from lcm.evaluation.records import Case, InputError
 from lcm.tokenizer.bpe import MAX_INPUT, MAX_TARGET, task_pairs
 
 SHARES = {"RESTORE": 0.4, "PARSE": 0.3, "ANSWER": 0.3}
@@ -265,3 +269,30 @@ def sample_batches(stream: Iterator[Example], tokenizer: Tokenizer, batches: int
             )
         result.append(batch)
     return result
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def open_package(directory: Path) -> dict[str, Any]:
+    """The manifest of a package that passed its checks and whose files still match it."""
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    if manifest["forbidden"]:
+        raise InputError(f"{directory} failed {len(manifest['forbidden'])} checks, first: {manifest['forbidden'][0]}")
+    for name, digest in manifest["outputs"].items():
+        if sha256_file(directory / name) != digest:
+            raise InputError(f"{directory / name} differs from the hash in its manifest")
+    return manifest
+
+
+def memorization_rows(directory: Path, manifest: Mapping[str, Any]) -> list[Example]:
+    """The memorization examples, each identical to a row of the training file."""
+    rows = load_documents(directory / "memorization.jsonl")
+    if [row["id"] for row in rows] != manifest["memorization"]:
+        raise InputError(f"{directory / 'memorization.jsonl'} does not list the IDs of its manifest")
+    train = {row["id"]: row for row in load_documents(directory / "train.jsonl")}
+    outside = [row["id"] for row in rows if train.get(row["id"]) != row]
+    if outside:
+        raise InputError(f"{len(outside)} memorization rows are not training rows, first: {outside[0]}")
+    return rows

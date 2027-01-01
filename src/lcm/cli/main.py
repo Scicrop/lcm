@@ -1,7 +1,6 @@
 """Entry point of the lcm command."""
 
 import argparse
-import hashlib
 import json
 import sys
 from collections.abc import Sequence
@@ -22,6 +21,7 @@ from lcm.datasets.package import (
     mix_stream,
     restoration_examples,
     sample_batches,
+    sha256_file,
     shared_inputs,
     text_key,
     unseen_target_tokens,
@@ -98,10 +98,6 @@ def _fetch_corpus(args: argparse.Namespace) -> None:
     print(f"Corpus and manifest written to {args.output}")
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _train_tokenizer(args: argparse.Namespace) -> None:
     corpus = args.corpus / "train.jsonl"
     case_files = sorted(args.cases.glob("train-*.jsonl"))
@@ -114,7 +110,7 @@ def _train_tokenizer(args: argparse.Namespace) -> None:
     manifest = {
         "vocab_size": {"target": args.vocab_size, "actual": tokenizer.get_vocab_size()},
         "special_tokens": list(SPECIAL_TOKENS),
-        "inputs": [{"path": str(path), "sha256": _sha256(path)} for path in (corpus, *case_files)],
+        "inputs": [{"path": str(path), "sha256": sha256_file(path)} for path in (corpus, *case_files)],
         "lengths": {"train": length_report(tokenizer, train_cases), "dev": length_report(tokenizer, dev_cases)},
         "stories": story_lengths(tokenizer, stories),
         "alignment": {"train": alignment_report(tokenizer, train_cases), "dev": alignment_report(tokenizer, dev_cases)},
@@ -230,7 +226,7 @@ def _package(args: argparse.Namespace) -> None:
     ]
     frozen_record = json.loads(args.frozen.read_text(encoding="utf-8"))
     frozen = frozen_record["files"]
-    actual = {path.name: _sha256(path) for path in case_files["dev"]}
+    actual = {path.name: sha256_file(path) for path in case_files["dev"]}
     changed = [f"dev case file {name} differs from {args.frozen}" for name in sorted(frozen.keys() | actual.keys()) if frozen.get(name) != actual.get(name)]
     empty = [f"{split}: no {task} examples" for split, rows in examples.items() for task in SHARES if not any(e["task"] == task for e in rows)]
     memorization = memorization_set(examples["train"], args.seed)
@@ -270,7 +266,7 @@ def _package(args: argparse.Namespace) -> None:
     manifest = {
         "seed": args.seed,
         "dev_version": frozen_record.get("version"),
-        "inputs": [{"path": str(path), "sha256": _sha256(path)} for path in inputs],
+        "inputs": [{"path": str(path), "sha256": sha256_file(path)} for path in inputs],
         "corpus_source": json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))["source"],
         "counts": counts,
         "dropped": dropped,
@@ -284,7 +280,7 @@ def _package(args: argparse.Namespace) -> None:
         "checks": checks,
         "forbidden": forbidden,
         "outputs": {
-            name: _sha256(args.output / name)
+            name: sha256_file(args.output / name)
             for name in ("train.jsonl", "dev.jsonl", "memorization.jsonl", "samples.json", "tokenizer.json")
         },
     }
@@ -298,6 +294,24 @@ def _package(args: argparse.Namespace) -> None:
         )
     assert_clean(manifest)
     print(f"Checks clean. Package written to {args.output}")
+
+
+def _memorize(args: argparse.Namespace) -> None:
+    import torch
+
+    from lcm.training.memorization import run
+    from lcm.training.trainer import TrainingConfig
+
+    if args.output.exists():
+        raise InputError(f"{args.output} exists; use a new directory for each run")
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    training = TrainingConfig(learning_rate=args.learning_rate)
+    report = run(args.package, args.output, args.size, args.seed, device, args.max_updates, args.check_every, training)
+    (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    result = report["exact_after_reload"]
+    tasks = ", ".join(f"{task} {row['count']}/{row['total']}" for task, row in result["by_task"].items())
+    print(f"{report['parameters']:,} parameters, {report['updates']} updates, {report['processed_tokens']:,} processed tokens")
+    print(f"After reload: {result['count']}/{result['total']} exact ({tasks}). Report in {args.output / 'report.json'}")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -350,6 +364,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--frozen", type=Path, default=FROZEN_DEV, help="hashes of the dev case files, as written by lcm generate"
     )
     command.set_defaults(run=_package)
+
+    command = commands.add_parser("memorize", help="train a model from scratch on the memorization set of a package")
+    command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
+    command.add_argument("--output", type=Path, required=True, help="new directory for the model and the report")
+    command.add_argument("--size", choices=["pilot", "reference"], default="pilot", help="model size")
+    command.add_argument("--seed", type=int, required=True, help="seed for the initial weights and the example order")
+    command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
+    command.add_argument("--max-updates", type=int, default=2000, help="stop after this many optimizer updates")
+    command.add_argument("--check-every", type=int, default=50, help="updates between generation checks")
+    command.add_argument("--learning-rate", type=float, default=1e-3, help="peak AdamW learning rate")
+    command.set_defaults(run=_memorize)
     return parser
 
 

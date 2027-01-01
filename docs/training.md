@@ -1,0 +1,56 @@
+# Model and training
+
+This page describes the first neural model of the LCM and the memorization check of M3-01. The code is in `src/lcm/model/transformer.py` and `src/lcm/training/`.
+
+## Model
+
+The model is an encoder-decoder Transformer built from PyTorch encoder and decoder layers.
+
+| Setting | Pilot | Reference |
+|---|---:|---:|
+| Encoder layers | 4 | 8 |
+| Decoder layers | 2 | 4 |
+| Width | 256 | 512 |
+| Attention heads | 4 | 8 |
+| Feed-forward width | 1,024 | 2,048 |
+| Input and target tokens | 256 and 64 | 256 and 64 |
+
+- One token table serves as the encoder input, the decoder input and the output projection. The pilot has 7,446,016 parameters with the 8,192-entry tokenizer. The work plan's 7.3 million leaves out biases, normalization and positions.
+- Layers normalize before attention and feed-forward, and a final normalization closes the encoder and the decoder. Positions are learned. Dropout is 0.1.
+- The encoder ignores padded inputs. The decoder sees only earlier target tokens. Padding follows the target, so the causal mask keeps it away from real positions.
+
+## Training
+
+- Only the `input` text of an example reaches the encoder. The decoder reads `<BOS>` and the target shifted by one.
+- The loss is the cross-entropy over every target token, including the final `<EOS>`. Padding is excluded.
+- An optimizer update gathers microbatches of 8 examples until they hold 4,096 processed tokens, counted as input plus target tokens without padding. The gradient is the mean over the target tokens of the update.
+- The optimizer is AdamW with betas 0.9 and 0.98. Weight decay is 0.01 on matrices only, and gradients are clipped at norm 1.0. The learning rate warms up over the first 5% of updates, then follows a cosine decay to zero.
+- On a GPU, training uses BF16 autocast where the card supports it, and FP16 with gradient scaling otherwise. On CPU it runs in full precision.
+- The peak learning rate of 1e-3 and the dropout of 0.1 are settings for the memorization check. The settings of the full training runs are fixed separately before M4.
+- PyTorch is in the default `train` dependency group, with CUDA wheels from PyPI. CI installs the CPU build of the same locked version, and the tests run on CPU.
+
+## Memorization check
+
+```bash
+uv run lcm memorize --package data/m3 --output runs/m3-01-a-seed0 --seed 0 --device cuda:1
+```
+
+The command builds the model from scratch and trains it on `memorization.jsonl`. It stops when greedy generation reproduces all 100 targets, or after `--max-updates` updates. It then saves the model, reloads it and generates again. Generation starts from `<BOS>` alone, with no reference tokens supplied, and compares token IDs through `<EOS>` within 64 tokens. `<MASK>` separators in restoration targets are single tokens, so they are compared like any other token.
+
+Before training, the command refuses a package in four cases:
+- its manifest lists a failed check;
+- a file differs from its recorded hash;
+- the memorization IDs differ from the manifest;
+- a memorization row is not identical to a training row.
+
+It writes `model.pt` and `report.json` to a new directory under `runs/`, which Git ignores. The report records:
+- the package hashes, the code revision and the software versions;
+- the model and training settings, the seed and the first-pass example order;
+- the number of updates and processed tokens, and the loss and exact matches at each check;
+- the exact matches by task after reload, with every failure decoded.
+
+## First result
+
+On one RTX 3070, the pilot with seed 0 reproduced all 100 targets after reload: RESTORE 40/40, PARSE 30/30 and ANSWER 30/30. It took 250 updates and 1,114,700 processed tokens, in about 30 seconds.
+
+A second run with the same seed needed 200 updates. GPU kernels do not add numbers in a fixed order, so runs with one seed are close but not identical. M3-04 makes the training stream repeatable and tests resumption on CPU.
