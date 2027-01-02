@@ -79,10 +79,11 @@ The supplied predictions are simulated and contain [known errors](./benchmarks/m
 
 ## First milestones
 
-1. **Build the scoring tests.** Start with 100 reviewed examples. Verify that the scorer can recognize a correct interpretation even when the answer is wrong.
-2. **Prepare the data.** Allocate 40% of training tokens to restoring text, 30% to interpretation and 30% to answering from evidence. Keep related examples together when splitting the data.
-3. **Train both versions at both sizes.** Compare checkpoints at 10 million and 30 million processed tokens. Repeat each run with three random seeds.
-4. **Test on unseen cases.** Use 300 groups, including 100 written by people outside the template process. Remove the passage, swap names and rephrase questions to check for shortcuts.
+1. **M1, scoring tests (done).** Start with 100 reviewed examples. Verify that the scorer can recognize a correct interpretation even when the answer is wrong.
+2. **M2, data (done).** Allocate 40% of training tokens to restoring text, 30% to interpretation and 30% to answering from evidence. Keep related examples together when splitting the data.
+3. **M3, first neural model and training validation (done).** Memorize a small set, train A and B on one paired stream, profile both sizes and evaluate two pilots on the development set. See the [M3 report](./docs/m3-report.md). The pilots did not transfer roles to names outside training, so M3-07 studies generalization to unfamiliar words before M4.
+4. **M4, full comparison (on hold).** Train both versions at both sizes with three random seeds. Compare checkpoints at 10 million and 30 million processed tokens.
+5. **Test on unseen cases.** Use 300 groups, including 100 written by people outside the template process. Remove the passage, swap names and rephrase questions to check for shortcuts.
 
 The first targets are a correct, stable interpretation in **80% of groups** and three correct answers in **75% of groups**. When the evidence is incomplete, the model should give a definite yes or no in **at most 5%** of cases.
 
