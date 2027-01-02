@@ -62,10 +62,29 @@ def _evaluate(args: argparse.Namespace) -> None:
     report = evaluate(cases, predictions)
     if args.manifests:
         report["contrasts"] = contrast_scores(cases, predictions, load_manifests(args.manifests))
+    if args.package:
+        from lcm.training.memorization import load_tokenizer
+        from lcm.training.predict import unseen_token_slices
+
+        unseen = open_package(args.package)["unseen_target_tokens"]["dev"]
+        report["unseen_target_tokens"] = unseen_token_slices(cases, report, load_tokenizer(args.package), sorted(unseen))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(render(cases, predictions, report))
     print(f"\nReport written to {args.output}")
+
+
+def _predict(args: argparse.Namespace) -> None:
+    import torch
+
+    from lcm.training.predict import load_checkpoint, predict
+
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    model, tokenizer, _ = load_checkpoint(args.checkpoint, args.package, device)
+    predictions, counts = predict(model, tokenizer, load_cases(args.cases), device)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text("".join(p.model_dump_json(exclude_none=True) + "\n" for p in predictions), encoding="utf-8")
+    print(f"Wrote {len(predictions)} predictions ({counts['outputs']} outputs, {counts['without_eos']} without <EOS>) to {args.output}")
 
 
 def _baseline(args: argparse.Namespace) -> None:
@@ -413,7 +432,15 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--predictions", type=Path, required=True, help="predictions (JSONL)")
     command.add_argument("--output", type=Path, required=True, help="JSON report to write")
     command.add_argument("--manifests", type=Path, help="private manifests of lcm generate, for the paired scores")
+    command.add_argument("--package", type=Path, help="data package, to split PARSE scores by unseen target tokens")
     command.set_defaults(run=_evaluate)
+    command = commands.add_parser("predict", help="write model predictions for reference cases")
+    command.add_argument("--checkpoint", type=Path, required=True, help="model file written by lcm train or lcm profile")
+    command.add_argument("--package", type=Path, required=True, help="the data package the model was trained on")
+    command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")
+    command.add_argument("--output", type=Path, required=True, help="predictions to write (JSONL)")
+    command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
+    command.set_defaults(run=_predict)
     command = commands.add_parser("baseline", help="write keyword-rule predictions that read only the question")
     command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")
     command.add_argument("--output", type=Path, required=True, help="predictions to write (JSONL)")
