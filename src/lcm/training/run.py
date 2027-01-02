@@ -15,6 +15,7 @@ The run directory holds:
 import hashlib
 import json
 import math
+import pickle
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -31,6 +32,7 @@ from lcm.training.memorization import load_tokenizer, revision
 from lcm.training.trainer import Encoded, Trainer, TrainingConfig, encode, precision
 
 SAMPLE_BATCHES = 4
+SAMPLE_SIZE = 8
 
 
 def chain(digest: str, item: str) -> str:
@@ -38,22 +40,31 @@ def chain(digest: str, item: str) -> str:
 
 
 class Stream(Iterator[list[Encoded]]):
-    """Microbatches of the training order, with the counters and the running hash a checkpoint
-    stores. A restored stream replays the order up to the saved position and checks its counters."""
+    """Replay saved IDs and update boundaries from package lengths without tokenizing old data.
+    Standalone streams default to one update per microbatch. Training supplies its token budget."""
 
-    def __init__(self, rows: Sequence[Example], tokenizer: Tokenizer, seed: int, size: int, auxiliary: bool, state: dict[str, Any] | None = None):
+    def __init__(
+        self, rows: Sequence[Example], tokenizer: Tokenizer, seed: int, size: int, auxiliary: bool,
+        state: dict[str, Any] | None = None, *, tokens_per_update: int = 1,
+    ):
+        if size <= 0 or tokens_per_update <= 0:
+            raise InputError("microbatch size and tokens per update must be positive")
         self.order = mix_stream(rows, seed)
         self.tokenizer, self.size, self.auxiliary = tokenizer, size, auxiliary
-        self.position = 0
+        self.position = self.tokens = self.updates = 0
         self.digest = ""
         self.tasks = {task: {"examples": 0, "input_tokens": 0, "target_tokens": 0} for task in SHARES}
         self.seen: dict[str, set[str]] = {task: set() for task in SHARES}
         if state is not None:
-            for _ in range(state["position"]):
-                self._count(next(self.order))
-            if self.tasks != state["tasks"]:
-                raise InputError("the replayed stream does not match the counters of the checkpoint")
-            self.digest = state["digest"]
+            last_boundary = 0
+            for _ in range(0, state["position"], size):
+                for _ in range(size):
+                    self._count(next(self.order))
+                if self.tokens - last_boundary >= tokens_per_update:
+                    self.boundary(self.updates + 1)
+                    last_boundary = self.tokens
+            if self.tokens != last_boundary or self.state() != state:
+                raise InputError("the replayed stream differs from the checkpoint position, counters or hash")
 
     def _count(self, row: Example) -> None:
         counters = self.tasks[row["task"]]
@@ -62,6 +73,8 @@ class Stream(Iterator[list[Encoded]]):
         counters["target_tokens"] += row["tokens"][1]
         self.seen[row["task"]].add(row["id"])
         self.position += 1
+        self.tokens += sum(row["tokens"])
+        self.digest = chain(self.digest, row["id"])
 
     def __next__(self) -> list[Encoded]:
         rows = [next(self.order) for _ in range(self.size)]
@@ -70,14 +83,15 @@ class Stream(Iterator[list[Encoded]]):
             if [len(example.input_ids), len(example.target_ids)] != row["tokens"]:
                 raise InputError(f"{row['id']}: the tokenizer gives other token counts than the package")
             self._count(row)
-            self.digest = chain(self.digest, row["id"])
         return batch
 
     def boundary(self, update: int) -> None:
+        self.updates = update
         self.digest = chain(self.digest, f"update {update}")
 
     def state(self) -> dict[str, Any]:
-        return {"position": self.position, "digest": self.digest, "tasks": self.tasks}
+        tasks = {name: counts.copy() for name, counts in self.tasks.items()}
+        return {"position": self.position, "digest": self.digest, "tasks": tasks}
 
     def mix(self) -> dict[str, Any]:
         """Processed examples, distinct examples, repeats and tokens by task, with the token share."""
@@ -96,10 +110,14 @@ class Stream(Iterator[list[Encoded]]):
 def check_samples(package: Path, rows: Sequence[Example], tokenizer: Tokenizer, seed: int) -> None:
     """The stream must give the first batches the package recorded, IDs and token IDs alike."""
     expected = json.loads((package / "samples.json").read_text(encoding="utf-8"))
-    stream = Stream(rows, tokenizer, seed, len(expected[0]), auxiliary=False)
-    for number, batch in enumerate(expected[:SAMPLE_BATCHES]):
+    if not isinstance(expected, list) or len(expected) != SAMPLE_BATCHES or any(
+        not isinstance(batch, list) or len(batch) != SAMPLE_SIZE for batch in expected
+    ):
+        raise InputError(f"{package / 'samples.json'} must contain exactly {SAMPLE_BATCHES} batches of {SAMPLE_SIZE}")
+    stream = Stream(rows, tokenizer, seed, SAMPLE_SIZE, auxiliary=False)
+    for number, batch in enumerate(expected):
         actual = [(e.id, e.input_ids, e.target_ids) for e in next(stream)]
-        if actual != [(e["id"], e["input_ids"], e["target_ids"]) for e in batch]:
+        if any(not isinstance(e, dict) for e in batch) or actual != [(e.get("id"), e.get("input_ids"), e.get("target_ids")) for e in batch]:
             raise InputError(f"the training stream differs from batch {number} of {package / 'samples.json'}")
 
 
@@ -138,6 +156,10 @@ def train(
     print_line=print,
 ) -> dict[str, Any]:
     """Train until the last checkpoint, or stop after `stop_after` updates and save `last.pt`."""
+    if not checkpoints or min(checkpoints) <= 0 or len(set(checkpoints)) != len(checkpoints):
+        raise InputError("checkpoints must be distinct positive token counts")
+    if min(log_every, save_every, training.microbatch_examples, training.tokens_per_update) <= 0:
+        raise InputError("logging, saving, microbatch and update sizes must be positive")
     manifest = open_package(package)
     rows = load_documents(package / "train.jsonl")
     tokenizer = load_tokenizer(package)
@@ -168,7 +190,12 @@ def train(
         model.load_state_dict(record["state"])
         trainer = Trainer(model, training, updates, device)
         trainer.load_state_dict(record["trainer"])
-        stream = Stream(rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, record["stream"])
+        stream = Stream(
+            rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, record["stream"],
+            tokens_per_update=training.tokens_per_update,
+        )
+        if (stream.updates, stream.tokens) != (trainer.updates, trainer.tokens):
+            raise InputError("the replayed stream differs from the trainer update or token count")
         torch.set_rng_state(record["random"]["cpu"])
         if record["random"]["cuda"]:
             torch.cuda.set_rng_state_all(record["random"]["cuda"])
@@ -183,7 +210,7 @@ def train(
         torch.manual_seed(model_seed)
         model = Transformer(config).to(device)
         trainer = Trainer(model, training, updates, device)
-        stream = Stream(rows, tokenizer, data_seed, training.microbatch_examples, auxiliary)
+        stream = Stream(rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, tokens_per_update=training.tokens_per_update)
         run = {**settings, "initial_shared_weights": shared_weights(model), "revision": revision()}
         (output / "run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
 
@@ -210,8 +237,48 @@ def train(
 
 
 def _read(directory: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
-    return run, load_documents(directory / "log.jsonl")
+    try:
+        run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+        log = load_documents(directory / "log.jsonl")
+    except json.JSONDecodeError as error:
+        raise InputError(f"{directory}: invalid run or log JSON: {error}") from error
+    required = {"version", "model", "initial_shared_weights", "training", "model_seed", "data_seed", "checkpoints", "precision", "package"}
+    if not isinstance(run, dict) or not required.issubset(run) or not isinstance(run["model"], dict):
+        raise InputError(f"{directory}: incomplete run.json")
+    for number, row in enumerate(log, 1):
+        if not isinstance(row, dict) or not {"update", "tokens", "stream_hash"}.issubset(row):
+            raise InputError(f"{directory}: incomplete log row {number}")
+    return run, log
+
+
+def _check_run(directory: Path, run: dict[str, Any], log: list[dict[str, Any]]) -> list[str]:
+    """Check every planned checkpoint against its own log before comparing the two runs."""
+    if run["model"].get("auxiliary_heads") != (run["version"] == "B"):
+        return [f"{directory}: auxiliary heads do not match the version"]
+    planned = run["checkpoints"]
+    saved = [row for row in log if "checkpoint" in row]
+    if not isinstance(planned, list) or not planned or any(not isinstance(n, int) or n <= 0 for n in planned):
+        return [f"{directory}: invalid checkpoint schedule"]
+    if planned != sorted(set(planned)) or [row["checkpoint"] for row in saved] != planned:
+        return [f"{directory}: expected one log row for each planned checkpoint {planned} in order"]
+    if saved[-1] != log[-1]:
+        return [f"{directory}: unexpected log rows after the final checkpoint"]
+    settings = {k: v for k, v in run.items() if k not in ("revision", "initial_shared_weights")}
+    problems = []
+    for threshold, row in zip(planned, saved, strict=True):
+        path = directory / f"checkpoint-{threshold}.pt"
+        try:
+            # Read counters and metadata on CPU without copying the weights into memory.
+            record = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+            trainer = record["trainer"]
+            actual = (trainer["updates"], trainer["tokens"], record["stream"]["digest"])
+            if record["metadata"] != settings or record["config"] != run["model"]:
+                problems.append(f"{path}: settings differ from run.json")
+            if row["tokens"] < row["checkpoint"] or actual != (row["update"], row["tokens"], row["stream_hash"]):
+                problems.append(f"{path}: update, tokens or stream hash differ from the checkpoint log")
+        except (OSError, EOFError, RuntimeError, pickle.UnpicklingError, ValueError, KeyError, TypeError, IndexError) as error:
+            problems.append(f"{path}: cannot read checkpoint: {error}")
+    return problems
 
 
 def compare_pair(first: Path, second: Path) -> list[str]:
@@ -219,21 +286,22 @@ def compare_pair(first: Path, second: Path) -> list[str]:
     stream, at any logged update or checkpoint."""
     (a, log_a), (b, log_b) = _read(first), _read(second)
     problems = []
+    if (a["version"], b["version"]) not in (("A", "B"), ("B", "A")):
+        problems.append("a pair requires one A run and one B run")
     for key in ("initial_shared_weights", "training", "model_seed", "data_seed", "checkpoints", "precision", "package"):
         if a[key] != b[key]:
             problems.append(f"{key} differs")
     shared = {k: v for k, v in a["model"].items() if k != "auxiliary_heads"}
     if shared != {k: v for k, v in b["model"].items() if k != "auxiliary_heads"}:
         problems.append("model size differs")
-    by_update = {(row["update"], "checkpoint" in row): row for row in log_b}
-    for row in log_a:
-        other = by_update.get((row["update"], "checkpoint" in row))
-        if other is None:
-            continue
-        for key in ("tokens", "stream_hash", "checkpoint"):
-            if row.get(key) != other.get(key):
-                problems.append(f"update {row['update']}: {key} differs")
-    checkpoints = [{k: row[k] for k in ("update", "tokens", "stream_hash", "checkpoint")} for row in log_a if "checkpoint" in row]
-    if checkpoints != [{k: row[k] for k in ("update", "tokens", "stream_hash", "checkpoint")} for row in log_b if "checkpoint" in row]:
-        problems.append("the checkpoints differ")
+    problems += _check_run(first, a, log_a)
+    problems += _check_run(second, b, log_b)
+    if len(log_a) != len(log_b):
+        problems.append(f"log lengths differ ({len(log_a)} and {len(log_b)})")
+    # Several thresholds can be crossed at the same update. Compare rows in write order.
+    for number, (left, right) in enumerate(zip(log_a, log_b, strict=False), 1):
+        different = [key for key in ("update", "tokens", "stream_hash", "checkpoint") if left.get(key) != right.get(key)]
+        if different:
+            problems.append(f"log row {number}: {', '.join(different)} differ")
+            break
     return problems

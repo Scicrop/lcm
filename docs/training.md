@@ -164,7 +164,7 @@ In an earlier run with local changes, both pilots reached 100/100 at update 200.
 
 `lcm train` trains A or B on the full training set of a package. The order comes from `mix_stream` with the data seed of the package (13), kept apart from the model seed. Microbatches are runs of 8 consecutive examples of the stream.
 
-- **Sample check.** Before training, the command checks that the stream reproduces the 4 batches of `samples.json`: example IDs, input token IDs and target token IDs.
+- **Sample check.** The file `samples.json` must contain exactly 4 batches of 8 examples. Before training, the command checks all example IDs, input token IDs and target token IDs against the stream.
 - **Updates.** An optimizer update gathers microbatches until they hold 4,096 processed tokens. Processed tokens count input and target tokens without padding, with the target `<EOS>` included.
 - **Mix.** The mix is tracked by task: processed examples, distinct examples, repeats, input and target tokens, and their share of processed tokens.
 - **Running hash.** A running SHA-256 hash covers every processed example ID and every update boundary. It goes into each log row and each checkpoint.
@@ -185,21 +185,14 @@ A checkpoint holds the model in the layout `load_model` reads, plus:
 - the CPU and CUDA random states;
 - the settings.
 
-`--resume` continues a run from `last.pt`:
-- it refuses a package, configuration, seed or precision other than the one the checkpoint records;
-- it replays the stream up to the saved position and checks its counters;
-- it drops log rows written after the save.
+`--resume` continues a run from `last.pt`. It checks the package, configuration, seeds and precision. It uses the recorded example lengths to replay the stream and recompute its hash, including the update boundaries. The position, task counts, hash, update count and token count must match the saved state. Only then does it drop any log rows written after the save.
 
-`lcm pair` checks that two runs are a fair A/B pair. They need:
-- the same initial shared weights hash;
-- the same training settings, seeds, precision, package and checkpoint list;
-- the same model size;
-- at every logged update and checkpoint, the same token count and stream hash.
+`lcm pair` checks a completed A run and a completed B run in either order. Keep the same logging interval for both runs and keep the numbered checkpoint files beside the logs.
 
-The CPU tests cover four cases, with small token budgets standing in for the 10M and 30M checkpoints:
-- a run stopped after 3 updates and resumed matches an uninterrupted run: counters, stream hash, logs, and the weights of every checkpoint;
-- a restored stream gives the same next batch;
-- A, B and a run with another model seed all see the same stream;
-- resuming with another package or other settings is refused.
+- The runs must share the initial weights of the common layers, model size, training settings, seeds, precision, package and checkpoint schedule.
+- The logs must match in order on update number, token count, stream hash and checkpoint threshold. One update can cross several thresholds.
+- Every planned checkpoint must appear once. For each file, the command checks the saved settings against `run.json` and the update number, token count and stream hash against the log. Learned weights and losses can differ.
 
-On the real package, short A and B runs with checkpoints at 200,000 and 400,000 tokens took 93 updates and 400,857 processed tokens each. They formed a valid pair. The mix came out at 40.0, 30.0 and 30.0% of processed tokens. An A run stopped at update 30 and resumed ended with the same stream hash as the uninterrupted run.
+The CPU tests use small token budgets in place of 10M and 30M. For each version, a run stopped after 3 updates and resumed must match the uninterrupted run in counters, stream hash, logs and checkpoint weights. Tests also check the next batch, independence from the model seed and rejection of inconsistent saved state or incomplete pairs.
+
+On the real package, short A and B runs with checkpoints at 200,000 and 400,000 tokens took 93 updates and 400,857 processed tokens each. The original log comparison passed. The mix came out at 40.0, 30.0 and 30.0% of processed tokens. An A run stopped at update 30 and resumed ended with the same stream hash as the uninterrupted run.
