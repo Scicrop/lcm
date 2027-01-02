@@ -87,6 +87,33 @@ def _predict(args: argparse.Namespace) -> None:
     print(f"Wrote {len(predictions)} predictions ({counts['outputs']} outputs, {counts['without_eos']} without <EOS>) to {args.output}")
 
 
+def _segments(args: argparse.Namespace) -> None:
+    import torch
+
+    from lcm.training.memorization import revision
+    from lcm.training.predict import load_checkpoint
+    from lcm.training.segments import familiar_copies, probe
+
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    model, tokenizer, metadata = load_checkpoint(args.checkpoint, args.package, device)
+    dev = [case for track in ("temporal", "actions") for case in load_cases(args.cases / f"dev-{track}.jsonl")]
+    report = {
+        "checkpoint": str(args.checkpoint), "version": metadata["version"], "model_seed": metadata["model_seed"],
+        "package": metadata["package"], "revision": revision(), "copies": [],
+    }
+    for number, (mapping, cases) in enumerate(familiar_copies(dev), 1):
+        result = probe(model, tokenizer, cases, mapping, device)
+        report["copies"].append({"renaming": mapping, **result})
+        row = ", ".join(
+            f"{pieces} piece{'s' if pieces != '1' else ''} {v['names']['all']['count']}/{v['names']['all']['total']}"
+            for pieces, v in result["pieces"].items()
+        )
+        print(f"Copy {number}, names in the required role: {row}")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Report written to {args.output}")
+
+
 def _baseline(args: argparse.Namespace) -> None:
     predictions = keyword_predictions(load_cases(args.cases))
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -441,6 +468,13 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--output", type=Path, required=True, help="predictions to write (JSONL)")
     command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
     command.set_defaults(run=_predict)
+    command = commands.add_parser("segments", help="diagnostic: familiar names with ordinary and split encodings")
+    command.add_argument("--checkpoint", type=Path, required=True, help="model file written by lcm train or lcm profile")
+    command.add_argument("--package", type=Path, required=True, help="the data package the model was trained on")
+    command.add_argument("--cases", type=Path, required=True, help="directory with dev-temporal.jsonl and dev-actions.jsonl")
+    command.add_argument("--output", type=Path, required=True, help="JSON report to write")
+    command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
+    command.set_defaults(run=_segments)
     command = commands.add_parser("baseline", help="write keyword-rule predictions that read only the question")
     command.add_argument("--cases", type=Path, required=True, help="reference cases (JSONL)")
     command.add_argument("--output", type=Path, required=True, help="predictions to write (JSONL)")
