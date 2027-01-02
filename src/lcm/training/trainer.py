@@ -108,7 +108,8 @@ def precision(device: torch.device) -> torch.dtype | None:
     """BF16 where the GPU supports it, FP16 with gradient scaling otherwise, full precision on CPU."""
     if device.type != "cuda":
         return None
-    return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    with torch.cuda.device(device):
+        return torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
 
 
 def optimizer_for(model: Transformer, config: TrainingConfig, updates: int) -> tuple[torch.optim.Optimizer, torch.optim.lr_scheduler.LambdaLR]:

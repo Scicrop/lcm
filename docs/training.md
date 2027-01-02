@@ -208,9 +208,25 @@ On the real package, short A and B runs with checkpoints at 200,000 and 400,000 
 
 `profile.json` records the device and its PCI bus, the Python, PyTorch, CUDA, cuDNN and driver versions, the precision, the microbatch, the mean number of microbatches per update, processed tokens per second, peak allocated and reserved GPU memory, skipped steps, and the mean losses by task over the first and last 50 timed updates. The estimate for a full run is `30,000,000 / tokens_per_second / 3,600` hours. A configuration that runs out of memory gets a report with `fits` false. Rerun both members of the pair with a smaller `--microbatch`; the update keeps 4,096 processed tokens.
 
-`lcm profiles` adds the estimates of the four configurations and multiplies the sum by the three model seeds of M4:
+The precision check runs on the requested CUDA device. The environment records both `bf16_supported` (including emulation) and `bf16_native`. Training uses BF16 only with native support.
 
-```
-uv run lcm profile --package data/m3 --output runs/m3-05/pilot-A --size pilot --version A --seed 0 --device cuda:1
-uv run lcm profiles runs/m3-05/pilot-A runs/m3-05/pilot-B runs/m3-05/reference-A runs/m3-05/reference-B
+The profile records the initial shared weights hash, final stream hash, warmup and total tokens, and skipped steps in warmup and timing separately. The timing includes all attempts and their processed tokens. Loss windows use only completed updates. A skipped attempt has a log row with its number, token count and skip flag.
+
+`lcm profiles` calculates the total from the reported speeds before rounding. It labels incomplete sets as subtotals. Use `--strict` for the M4 estimate. It requires one successful 500-update profile of each configuration from a common clean revision and package, with matching GPU bus, training settings, initial shared weights hash and stream within each pair. GPU-hours cover training. Elapsed time depends on the assignment to the cards, concurrent speed and time spent on checkpoints and evaluation.
+
+Run all four profiles one at a time on the same card. Keep the two pilot checkpoints from this directory for the diagnostic evaluation.
+
+```bash
+(
+    set -e
+    mkdir -p runs
+    out=$(mktemp -d "runs/m3-05-$(git rev-parse --short HEAD)-XXXXXXXX")
+    for size in pilot reference; do
+        for version in A B; do
+            uv run --locked lcm profile --package data/m3 --output "$out/$size-$version" \
+                --size "$size" --version "$version" --seed 0 --device cuda:1
+        done
+    done
+    uv run --locked lcm profiles --strict "$out/pilot-A" "$out/pilot-B" "$out/reference-A" "$out/reference-B"
+)
 ```

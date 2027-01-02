@@ -394,7 +394,13 @@ def _profiles(args: argparse.Namespace) -> None:
     for run in summary["runs"]:
         hours = "does not fit" if run["hours"] is None else f"{run['hours']:.2f} h"
         print(f"{run['size']} {run['version']} on {run['device']}: {hours}")
-    print(f"One seed: {summary['hours_one_seed']:.2f} h; {args.seeds} seeds: {summary['gpu_hours']:.2f} GPU-hours")
+    if summary["matrix_problems"]:
+        message = "M4 estimate unavailable. " + ", ".join(summary["matrix_problems"])
+        if args.strict:
+            raise InputError(message)
+        print(message)
+        print("Subtotal of supplied profiles that fit")
+    print(f"One seed: {summary['hours_one_seed']:.2f} h. {args.seeds} seeds: {summary['gpu_hours']:.2f} GPU-hours")
     if summary["failed"]:
         print("Does not fit: " + ", ".join(summary["failed"]))
 
@@ -501,6 +507,7 @@ def _build_parser() -> argparse.ArgumentParser:
     command = commands.add_parser("profiles", help="sum the training hours of profiles for the full matrix")
     command.add_argument("directories", type=Path, nargs="+", help="directories written by lcm profile")
     command.add_argument("--seeds", type=int, default=3, help="model seeds of the full matrix")
+    command.add_argument("--strict", action="store_true", help="require the complete M3-05 matrix for an M4 estimate")
     command.set_defaults(run=_profiles)
 
     command = commands.add_parser("targets", help="report the auxiliary targets of Model B on the training set of a package")
