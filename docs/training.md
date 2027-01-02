@@ -230,3 +230,35 @@ Run all four profiles one at a time on the same card. Keep the two pilot checkpo
     uv run --locked lcm profiles --strict "$out/pilot-A" "$out/pilot-B" "$out/reference-A" "$out/reference-B"
 )
 ```
+
+### M3-05 results
+
+Official profiles at revision `f8a9aa7`, with no local changes. All four ran one at a time on `cuda:1`, an RTX 3070 with 8 GB at PCI bus `0000:07:00.0`. The software was PyTorch 2.16.0+cu132, CUDA 13.2, cuDNN 92801 and driver 595.112.13. Both cards support BF16 natively. Every profile used model seed 0, data seed 13, BF16, 8 examples per microbatch, and 20 warmup updates followed by 500 timed updates. The timed updates averaged 10.94 microbatches and processed 2,148,831 tokens. No step was skipped.
+
+| Configuration | Parameters | Tokens per second | Peak allocated | Peak reserved | Hours for 30M |
+|---|---:|---:|---:|---:|---:|
+| Pilot A | 7,446,016 | 30,043 | 252 MiB | 300 MiB | 0.28 |
+| Pilot B | 7,455,761 | 24,257 | 256 MiB | 310 MiB | 0.34 |
+| Reference A | 46,395,392 | 14,319 | 1,185 MiB | 1,302 MiB | 0.58 |
+| Reference B | 46,414,865 | 12,888 | 1,194 MiB | 1,324 MiB | 0.65 |
+
+- `lcm profiles --strict` accepted the matrix: 1.85 hours for one seed and 5.55 GPU-hours for the three seeds of M4. Elapsed time is lower with one job per card.
+- Within each size, A and B shared the initial shared weights hash and ended with the same stream hash.
+- Every configuration fits with 8 examples per microbatch. The largest peak, 1,324 MiB reserved, is about 17% of the card.
+- B is 19% slower than A at the pilot size and 10% slower at the reference size. The extra time for 30M tokens is about 4 minutes at both sizes.
+- The GPUs were 40 to 47% busy during the pilot runs. The small models seem limited by the host, not by the card. Speed work waits until after M4.
+
+Mean losses over the last 50 timed updates:
+
+| Configuration | RESTORE | PARSE | ANSWER | Auxiliary |
+|---|---:|---:|---:|---:|
+| Pilot A | 3.733 | 0.046 | 0.188 | |
+| Pilot B | 3.731 | 0.056 | 0.178 | 0.026 |
+| Reference A | 3.720 | 0.049 | 0.192 | |
+| Reference B | 3.704 | 0.045 | 0.203 | 0.023 |
+
+After about 2.2M processed tokens, the model has seen the PARSE and ANSWER examples many times and only a small part of the restoration stories. Low training loss on PARSE and ANSWER therefore says little about unseen cases. The dev evaluation of M3-06 measures that.
+
+Both cards ran together in a short check, with one pilot A job per card and 200 timed updates each. The check ran with local changes made before revision `87df24b`. Each card ran at about 28,700 tokens per second, against about 30,000 alone, with no bus errors on the x1 link of `cuda:0`.
+
+The two pilot `last.pt` files of the official profiles are the starting point of M3-06.
