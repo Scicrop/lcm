@@ -137,6 +137,7 @@ def probe(model: Transformer, tokenizer: Tokenizer, cases: Sequence[Case], mappi
     parses = [case for case in cases if case.meaning is not None]
     result: dict[str, Any] = {"pieces": {}, "impossible": {}}
     slots: dict[int, dict[tuple[str, int], bool]] = {}
+    roles: dict[tuple[str, int], str] = {}
     for pieces in PIECES:
         splits, impossible = {}, []
         for token, name in name_ids.items():
@@ -155,6 +156,8 @@ def probe(model: Transformer, tokenizer: Tokenizer, cases: Sequence[Case], mappi
         bins: dict[str, dict[str, int]] = defaultdict(lambda: {"count": 0, "total": 0})
         spans: dict[str, dict[str, int]] = defaultdict(lambda: {"count": 0, "total": 0})
         joint: Counter[str] = Counter()
+        malformed = 0
+        overlaps: list[float] = []
         hits: dict[tuple[str, int], bool] = {}
         for number, (case, (ids, starts), text) in enumerate(zip(kept, encoded, texts, strict=True)):
             expected = [part.strip() for part in case.meaning.split("|")]
@@ -163,7 +166,7 @@ def probe(model: Transformer, tokenizer: Tokenizer, cases: Sequence[Case], mappi
             try:
                 exact = parse_meaning(text) == parse_meaning(case.meaning)
             except ValueError:
-                pass
+                malformed += 1
             _tally(bins, "exact_meaning", exact)
             targets = auxiliary_targets({"task": "PARSE", "input": model_input(case, "PARSE"), "target": case.meaning}, tokenizer)
             for index, head in ROLES[expected[0]].items():
@@ -171,6 +174,7 @@ def probe(model: Transformer, tokenizer: Tokenizer, cases: Sequence[Case], mappi
                     continue
                 ok = written[0] == expected[0] and len(written) == len(expected) and written[index] == expected[index]
                 hits[case.id, index] = ok
+                roles[case.id, index] = head
                 for key in ("all", head, "in_question" if expected[index] in case.question else "passage_only"):
                     _tally(bins, key, ok)
                 if heads is None or head not in targets.spans:
@@ -183,15 +187,41 @@ def probe(model: Transformer, tokenizer: Tokenizer, cases: Sequence[Case], mappi
                 _tally(spans, "both", guess == truth)
                 _tally(spans, "start_equals_end", guess[0] == guess[1])
                 _tally(spans, "invalid_order", guess[0] > guess[1])
+                inside = truth[0] <= guess[0] <= truth[1]
+                _tally(spans, "singleton_outside_reference", guess[0] == guess[1] and not inside)
+                common = max(0, min(guess[1], truth[1]) - max(guess[0], truth[0]) + 1)
+                union = truth[1] - truth[0] + 1 + max(0, guess[1] - guess[0] + 1) - common
+                overlaps.append(common / union)
                 joint[("span_right" if guess == truth else "span_wrong") + ("_value_right" if ok else "_value_wrong")] += 1
         slots[pieces] = hits
         result["impossible"][str(pieces)] = {"names": sorted(impossible), "cases_excluded": len(parses) - len(kept)}
-        result["pieces"][str(pieces)] = {"names": dict(bins), **({"spans": dict(spans), "span_and_value": dict(joint)} if heads else {})}
-    result["paired_with_ordinary"] = {
-        str(pieces): dict(Counter(
-            {(True, True): "both", (True, False): "ordinary_only", (False, True): "split_only", (False, False): "neither"}[slots[1][key], ok]
-            for key, ok in slots[pieces].items()
-        ))
-        for pieces in PIECES[1:]
-    }
+        row: dict[str, Any] = {
+            "names": dict(bins),
+            "malformed_parses": malformed,
+            "without_eos": sum(not out or out[-1] != EOS for out in outputs),
+        }
+        if heads is not None:
+            row.update(
+                spans=dict(spans), span_and_value=dict(joint),
+                mean_span_iou=sum(overlaps) / len(overlaps) if overlaps else None,
+            )
+        result["pieces"][str(pieces)] = row
+    result["paired_with_ordinary"] = {}
+    result["paired_by_role"] = {}
+    for pieces in PIECES[1:]:
+        split = slots[pieces]
+        result["paired_with_ordinary"][str(pieces)] = paired_counts(slots[1], split)
+        result["paired_by_role"][str(pieces)] = {
+            role: paired_counts(slots[1], {key: ok for key, ok in split.items() if roles[key] == role})
+            for role in ("actor", "second_actor", "recipient")
+        }
     return result
+
+
+def paired_counts(ordinary: dict[tuple[str, int], bool], split: dict[tuple[str, int], bool]) -> dict[str, int]:
+    """Use only slots eligible for this exact split. Retention is both / (both + ordinary_only)."""
+    labels = {(True, True): "both", (True, False): "ordinary_only", (False, True): "split_only", (False, False): "neither"}
+    counts = dict.fromkeys(labels.values(), 0)
+    for key, ok in split.items():
+        counts[labels[ordinary[key], ok]] += 1
+    return counts

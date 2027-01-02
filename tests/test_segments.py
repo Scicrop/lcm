@@ -7,7 +7,7 @@ from lcm.evaluation.records import InputError, load_cases, model_input
 from lcm.generators.vocabulary import NAMES
 from lcm.training.memorization import load_tokenizer
 from lcm.training.predict import load_checkpoint
-from lcm.training.segments import SPACE, familiar_copies, merges, probe, split_input, undo_merges
+from lcm.training.segments import SPACE, familiar_copies, merges, paired_counts, probe, split_input, undo_merges
 from test_model import package  # noqa: F401  (fixture)
 from test_package import small  # noqa: F401  (fixture)
 from test_run import CPU, run
@@ -81,6 +81,20 @@ def test_the_probe_compares_ordinary_and_split_names(package, tmp_path):  # noqa
     assert ordinary["names"]["all"]["total"] > 0 and ordinary["spans"]["both"]["total"] > 0
     paired = report["paired_with_ordinary"]["2"]
     assert sum(paired.values()) == report["pieces"]["2"]["names"]["all"]["total"]
+    for k, groups in report["paired_by_role"].items():
+        for label, total in report["paired_with_ordinary"][k].items():
+            assert sum(group[label] for group in groups.values()) == total
+        row = report["pieces"][k]
+        assert row["mean_span_iou"] is None or 0 <= row["mean_span_iou"] <= 1
+        assert 0 <= row["malformed_parses"] <= len(cases)
+        assert 0 <= row["without_eos"] <= len(cases)
+
+
+def test_retention_excludes_ineligible_slots_and_new_hits():
+    ordinary = {("a", 1): True, ("b", 1): True, ("c", 1): False, ("d", 1): True}
+    split = {("a", 1): True, ("b", 1): False, ("c", 1): True}
+    assert paired_counts(ordinary, split) == {"both": 1, "ordinary_only": 1, "split_only": 1, "neither": 0}
+    assert sum(paired_counts(ordinary, {}).values()) == 0
 
 
 def test_the_segments_command_needs_single_token_names(package, tmp_path, capsys):  # noqa: F811

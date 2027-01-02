@@ -177,6 +177,8 @@ def train(
     stop_after: int | None = None,
     resume: bool = False,
     print_line=print,
+    *,
+    schedule_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Train until the last checkpoint, or stop after `stop_after` updates and save `last.pt`."""
     if not checkpoints or min(checkpoints) <= 0 or len(set(checkpoints)) != len(checkpoints):
@@ -187,11 +189,18 @@ def train(
     data_seed, auxiliary = settings["data_seed"], version == "B"
     budget = max(checkpoints)
     settings["checkpoints"] = sorted(checkpoints)
-    updates = math.ceil(budget / training.tokens_per_update)
+    # The last checkpoint stops training. A longer schedule reproduces the start of a full run.
+    horizon = budget if schedule_tokens is None else schedule_tokens
+    if not isinstance(horizon, int) or isinstance(horizon, bool) or horizon < budget:
+        raise InputError("schedule_tokens must be an integer at least as large as the last checkpoint")
+    if horizon != budget:
+        settings["schedule_tokens"] = horizon  # preserve the original metadata when disabled
+    updates = math.ceil(horizon / training.tokens_per_update)
 
     if resume:
         record = torch.load(output / "last.pt", map_location="cpu", weights_only=True)
-        changed = sorted(key for key in settings if record["metadata"].get(key) != settings[key])
+        previous = record["metadata"]
+        changed = sorted(key for key in settings.keys() | previous.keys() if previous.get(key) != settings.get(key))
         if changed:
             raise InputError(f"cannot resume {output}: the checkpoint has other settings for {', '.join(changed)}")
         model = Transformer(config).to(device)
@@ -224,11 +233,14 @@ def train(
 
     while trainer.tokens < budget and (stop_after is None or trainer.updates < stop_after):
         before = trainer.tokens
+        lr = trainer.optimizer.param_groups[0]["lr"]
         step = trainer.update(stream)
         stream.boundary(trainer.updates)
         state = {"update": trainer.updates, "tokens": trainer.tokens, "stream_hash": stream.digest}
         if trainer.updates % log_every == 0:
             row = {**state, "skipped": trainer.skipped, "loss": round(step["loss"], 6), "tasks": {t: round(v, 6) for t, v in step["tasks"].items()}}
+            if "schedule_tokens" in settings:
+                row["learning_rate"] = lr
             if "auxiliary" in step:
                 row["auxiliary"] = round(step["auxiliary"], 6)
             _log(output, row)
@@ -269,6 +281,9 @@ def _check_run(directory: Path, run: dict[str, Any], log: list[dict[str, Any]]) 
         return [f"{directory}: invalid checkpoint schedule"]
     if planned != sorted(set(planned)) or [row["checkpoint"] for row in saved] != planned:
         return [f"{directory}: expected one log row for each planned checkpoint {planned} in order"]
+    horizon = run.get("schedule_tokens", planned[-1])
+    if not isinstance(horizon, int) or isinstance(horizon, bool) or horizon < planned[-1]:
+        return [f"{directory}: invalid schedule_tokens"]
     if saved[-1] != log[-1]:
         return [f"{directory}: unexpected log rows after the final checkpoint"]
     settings = {k: v for k, v in run.items() if k not in ("revision", "initial_shared_weights")}
@@ -299,6 +314,8 @@ def compare_pair(first: Path, second: Path) -> list[str]:
     for key in ("initial_shared_weights", "training", "model_seed", "data_seed", "checkpoints", "precision", "package"):
         if a[key] != b[key]:
             problems.append(f"{key} differs")
+    if a.get("schedule_tokens") != b.get("schedule_tokens"):
+        problems.append("schedule_tokens differs")
     shared = {k: v for k, v in a["model"].items() if k != "auxiliary_heads"}
     if shared != {k: v for k, v in b["model"].items() if k != "auxiliary_heads"}:
         problems.append("model size differs")

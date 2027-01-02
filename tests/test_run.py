@@ -184,3 +184,24 @@ def test_train_and_pair_commands(package, tmp_path, capsys):  # noqa: F811
     assert command("c", "--seed", "1") == 0
     assert main(["pair", str(tmp_path / "a"), str(tmp_path / "c")]) == 2
     assert "initial_shared_weights differs" in capsys.readouterr().err
+
+
+def test_schedule_horizon_is_independent_of_the_last_checkpoint(package, tmp_path):  # noqa: F811
+    a, b = tmp_path / "a", tmp_path / "b"
+    with pytest.raises(InputError, match="schedule_tokens"):
+        run(package, a, schedule_tokens=CHECKPOINTS[-1] - 1)
+    run(package, a, schedule_tokens=200000, stop_after=1)
+    for changed in (None, 300000):
+        with pytest.raises(InputError, match="schedule_tokens"):
+            run(package, a, schedule_tokens=changed, resume=True)
+    resumed = run(package, a, schedule_tokens=200000, resume=True)
+    full = run(package, tmp_path / "full", schedule_tokens=200000)
+    assert resumed == full and full["done"] and full["tokens"] < 200000
+    assert (a / "log.jsonl").read_bytes() == (tmp_path / "full/log.jsonl").read_bytes()
+    assert json.loads((a / "run.json").read_text())["schedule_tokens"] == 200000
+    first = load_documents(a / "log.jsonl")[0]
+    assert first["learning_rate"] == pytest.approx(SETTINGS.learning_rate / 10)
+    run(package, b, version="B", schedule_tokens=200000)
+    assert compare_pair(a, b) == []
+    run(package, tmp_path / "short", version="B")
+    assert "schedule_tokens differs" in compare_pair(a, tmp_path / "short")

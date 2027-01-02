@@ -100,6 +100,8 @@ def _segments(args: argparse.Namespace) -> None:
     report = {
         "checkpoint": str(args.checkpoint), "version": metadata["version"], "model_seed": metadata["model_seed"],
         "package": metadata["package"], "revision": revision(), "copies": [],
+        "checkpoint_sha256": sha256_file(args.checkpoint),
+        "case_sha256": {t: sha256_file(args.cases / f"dev-{t}.jsonl") for t in ("temporal", "actions")},
     }
     for number, (mapping, cases) in enumerate(familiar_copies(dev), 1):
         result = probe(model, tokenizer, cases, mapping, device)
@@ -393,6 +395,7 @@ def _train(args: argparse.Namespace) -> None:
     result = train(
         args.package, args.output, config, args.version, args.seed, device, training, args.checkpoints,
         save_every=args.save_every, log_every=args.log_every, stop_after=args.stop_after, resume=args.resume,
+        schedule_tokens=args.schedule_tokens,
     )
     state = "finished" if result["done"] else "stopped; continue with --resume"
     print(f"Model {args.version}: {result['updates']} updates, {result['tokens']:,} processed tokens, {state}")
@@ -542,6 +545,7 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--auxiliary-weight", type=float, default=0.2, help="weight of the auxiliary loss of B")
     command.add_argument("--save-every", type=int, default=500, help="updates between saves of last.pt")
     command.add_argument("--log-every", type=int, default=50, help="updates between log rows")
+    command.add_argument("--schedule-tokens", type=int, help="learning-rate horizon in tokens (default: last checkpoint)")
     command.add_argument("--stop-after", type=int, help="stop after this many updates, saving last.pt")
     command.add_argument("--resume", action="store_true", help="continue the run in --output from last.pt")
     command.set_defaults(run=_train)
