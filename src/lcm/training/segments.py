@@ -11,7 +11,6 @@ The diagnostic uses known name boundaries to build a test input. The model never
 a marked entity or a reference role. The copies share the dev families, so they are never scores.
 """
 
-import json
 import random
 import re
 from collections import Counter, defaultdict
@@ -25,6 +24,7 @@ from lcm.evaluation.meaning import parse_meaning
 from lcm.evaluation.records import Case, InputError, model_input
 from lcm.generators.vocabulary import NAMES
 from lcm.model.transformer import EOS, PAD, Transformer
+from lcm.tokenizer.bpe import merge_ranks
 from lcm.training.targets import auxiliary_targets
 from lcm.training.trainer import Encoded, generate
 
@@ -68,8 +68,7 @@ def familiar_copies(dev: Sequence[Case], seed: int = 13) -> list[tuple[dict[str,
 def merges(tokenizer: Tokenizer) -> dict[str, tuple[int, str, str]]:
     """The merge that created each token, with its rank."""
     table: dict[str, tuple[int, str, str]] = {}
-    for rank, pair in enumerate(json.loads(tokenizer.to_str())["model"]["merges"]):
-        left, right = pair if isinstance(pair, list) else pair.split(" ")
+    for (left, right), rank in merge_ranks(tokenizer).items():
         table.setdefault(left + right, (rank, left, right))
     return table
 

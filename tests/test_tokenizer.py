@@ -65,10 +65,10 @@ def test_unseen_name_spans_are_recovered(tokenizer):
     text = f"<PARSE> <CONTEXT> On Monday, {name} folded the cloth. <QUESTION> Did {name} fold it?"
     encoding = tokenizer.encode(text)
     start = text.index(name)
-    assert recovers_span(encoding, start, start + len(name))
+    assert recovers_span(encoding.offsets, start, start + len(name))
     the = text.index(" the ") + 1
     assert encoding.tokens[encoding.char_to_token(the)] == "\u0120the"
-    assert not recovers_span(encoding, the + 1, the + len("the"))
+    assert not recovers_span(encoding.offsets, the + 1, the + len("the"))
 
 
 def test_alignment_on_unseen_dev_cases(tokenizer, small):

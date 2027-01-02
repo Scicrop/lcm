@@ -11,7 +11,7 @@ import json
 import random
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -156,10 +156,11 @@ def mix_plan(examples: Sequence[Example], budget: int = BUDGET) -> dict[str, Any
     return {"budget": budget, "tasks": plan}
 
 
-def mix_stream(examples: Sequence[Example], seed: int) -> Iterator[Example]:
+def mix_stream(examples: Sequence[Example], seed: int, choose: Callable[[Example], Example] | None = None) -> Iterator[Example]:
     """The training order shared by A and B. The next example comes from the task furthest below
     its share of processed tokens. Each task walks through its own examples in a fresh shuffle on
-    every pass, so the order depends only on the seed and the examples."""
+    every pass, so the order depends only on the seed and the examples. `choose` can replace each
+    example as it is drawn, with a sampled segmentation: its token counts then keep the mix."""
     by_task = {task: sorted(rows, key=lambda row: row["id"]) for task, rows in pools(examples).items() if rows}
     if not by_task:
         return
@@ -173,6 +174,8 @@ def mix_stream(examples: Sequence[Example], seed: int) -> Iterator[Example]:
             random.Random(f"{seed}:{task}:{passes[task]}").shuffle(queues[task])
             passes[task] += 1
         example = queues[task].pop()
+        if choose is not None:
+            example = choose(example)
         processed[task] += sum(example["tokens"])
         yield example
 

@@ -49,17 +49,26 @@ class Encoded:
 
 
 def encode(examples: Sequence[dict[str, Any]], tokenizer: Tokenizer, auxiliary: bool = False) -> list[Encoded]:
-    inputs = tokenizer.encode_batch([example["input"] for example in examples])
+    """Encode inputs and targets once. An example that already carries `input_ids` and `offsets`,
+    a sampled segmentation, keeps them for the encoder and the auxiliary span targets alike."""
+    ordinary = iter(tokenizer.encode_batch([e["input"] for e in examples if "input_ids" not in e]))
+    inputs = []
+    for example in examples:
+        if "input_ids" in example:
+            inputs.append((example["input_ids"], example["offsets"]))
+        else:
+            encoding = next(ordinary)
+            inputs.append((encoding.ids, encoding.offsets))
     targets = tokenizer.encode_batch([example["target"] for example in examples])
     return [
         Encoded(
             example["id"],
             example["task"],
-            source.ids,
+            list(ids),
             [*target.ids, EOS],
-            auxiliary_targets(example, tokenizer) if auxiliary else NONE,
+            auxiliary_targets(example, tokenizer, offsets) if auxiliary else NONE,
         )
-        for example, source, target in zip(examples, inputs, targets, strict=True)
+        for example, (ids, offsets), target in zip(examples, inputs, targets, strict=True)
     ]
 
 

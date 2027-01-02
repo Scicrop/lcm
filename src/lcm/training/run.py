@@ -10,12 +10,17 @@ The run directory holds:
 - `log.jsonl`: one row every `log_every` updates and one at each checkpoint;
 - `checkpoint-<tokens>.pt`: the full state at the first update boundary past each checkpoint;
 - `last.pt`: the full state at the latest save, the starting point of `--resume`.
+
+With a variant bank (M3-07 E1a), PARSE and ANSWER inputs read sampled segmentations. Their actual
+token counts drive the mix and the update boundaries, and the running hash also covers the sample
+number and token IDs of each such input, so a replay or a pair verifies the sequences themselves.
 """
 
 import hashlib
 import json
 import math
 import pickle
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -30,6 +35,7 @@ from lcm.evaluation.records import InputError
 from lcm.model.transformer import ModelConfig, Transformer, shared_weights
 from lcm.training.memorization import load_tokenizer, revision
 from lcm.training.trainer import Encoded, Trainer, TrainingConfig, encode, precision
+from lcm.training.variants import Bank, token_digest
 
 SAMPLE_BATCHES = 4
 SAMPLE_SIZE = 8
@@ -45,11 +51,14 @@ class Stream(Iterator[list[Encoded]]):
 
     def __init__(
         self, rows: Sequence[Example], tokenizer: Tokenizer, seed: int, size: int, auxiliary: bool,
-        state: dict[str, Any] | None = None, *, tokens_per_update: int = 1,
+        state: dict[str, Any] | None = None, *, tokens_per_update: int = 1, bank: Bank | None = None,
     ):
         if size <= 0 or tokens_per_update <= 0:
             raise InputError("microbatch size and tokens per update must be positive")
-        self.order = mix_stream(rows, seed)
+        self.bank = bank
+        self.occurrences: Counter[str] = Counter()
+        self.variants: Counter[str] = Counter()
+        self.order = mix_stream(rows, seed, None if bank is None else self._choose)
         self.tokenizer, self.size, self.auxiliary = tokenizer, size, auxiliary
         self.position = self.tokens = self.updates = 0
         self.digest = ""
@@ -66,6 +75,18 @@ class Stream(Iterator[list[Encoded]]):
             if self.tokens != last_boundary or self.state() != state:
                 raise InputError("the replayed stream differs from the checkpoint position, counters or hash")
 
+    def _choose(self, row: Example) -> Example:
+        """The sampled segmentation of this occurrence of a row, or the row itself without one."""
+        assert self.bank is not None
+        if row["id"] not in self.bank.variants:
+            return row
+        number, variant = self.bank.pick(row["id"], self.occurrences[row["id"]])
+        self.occurrences[row["id"]] += 1
+        if variant is None:
+            return {**row, "variant": number}  # fallback: the ordinary encoding
+        ids, offsets = variant
+        return {**row, "variant": number, "input_ids": ids, "offsets": offsets, "tokens": [len(ids), row["tokens"][1]]}
+
     def _count(self, row: Example) -> None:
         counters = self.tasks[row["task"]]
         counters["examples"] += 1
@@ -74,7 +95,13 @@ class Stream(Iterator[list[Encoded]]):
         self.seen[row["task"]].add(row["id"])
         self.position += 1
         self.tokens += sum(row["tokens"])
-        self.digest = chain(self.digest, row["id"])
+        if "variant" not in row:
+            self.digest = chain(self.digest, row["id"])
+            return
+        sampled = "input_ids" in row
+        self.variants["sampled" if sampled else "fallback"] += 1
+        tokens = token_digest(row["input_ids"]) if sampled else "ordinary"
+        self.digest = chain(self.digest, f"{row['id']} variant {row['variant']} {tokens}")
 
     def __next__(self) -> list[Encoded]:
         rows = [next(self.order) for _ in range(self.size)]
@@ -92,6 +119,10 @@ class Stream(Iterator[list[Encoded]]):
     def state(self) -> dict[str, Any]:
         tasks = {name: counts.copy() for name, counts in self.tasks.items()}
         return {"position": self.position, "digest": self.digest, "tasks": tasks}
+
+    def exposure(self) -> dict[str, int]:
+        """Inputs read as a sampled segmentation and fallbacks to the ordinary one."""
+        return {"sampled": self.variants["sampled"], "fallback": self.variants["fallback"], "rows": len(self.occurrences)}
 
     def mix(self) -> dict[str, Any]:
         """Processed examples, distinct examples, repeats and tokens by task, with the token share."""
@@ -179,8 +210,10 @@ def train(
     print_line=print,
     *,
     schedule_tokens: int | None = None,
+    variants: Path | None = None,
 ) -> dict[str, Any]:
-    """Train until the last checkpoint, or stop after `stop_after` updates and save `last.pt`."""
+    """Train until the last checkpoint, or stop after `stop_after` updates and save `last.pt`.
+    `variants` names a bank from `write_bank`; without it every input keeps its ordinary encoding."""
     if not checkpoints or min(checkpoints) <= 0 or len(set(checkpoints)) != len(checkpoints):
         raise InputError("checkpoints must be distinct positive token counts")
     if min(log_every, save_every, training.microbatch_examples, training.tokens_per_update) <= 0:
@@ -196,6 +229,10 @@ def train(
     if horizon != budget:
         settings["schedule_tokens"] = horizon  # preserve the original metadata when disabled
     updates = math.ceil(horizon / training.tokens_per_update)
+    bank = None
+    if variants is not None:
+        bank = Bank(variants, rows, tokenizer, data_seed, settings["package"])
+        settings["variants"] = bank.settings()  # absent when disabled, as before
 
     if resume:
         record = torch.load(output / "last.pt", map_location="cpu", weights_only=True)
@@ -209,7 +246,7 @@ def train(
         trainer.load_state_dict(record["trainer"])
         stream = Stream(
             rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, record["stream"],
-            tokens_per_update=training.tokens_per_update,
+            tokens_per_update=training.tokens_per_update, bank=bank,
         )
         if (stream.updates, stream.tokens) != (trainer.updates, trainer.tokens):
             raise InputError("the replayed stream differs from the trainer update or token count")
@@ -227,7 +264,9 @@ def train(
         torch.manual_seed(model_seed)
         model = Transformer(config).to(device)
         trainer = Trainer(model, training, updates, device)
-        stream = Stream(rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, tokens_per_update=training.tokens_per_update)
+        stream = Stream(
+            rows, tokenizer, data_seed, training.microbatch_examples, auxiliary, tokens_per_update=training.tokens_per_update, bank=bank
+        )
         run = {**settings, "initial_shared_weights": shared_weights(model), "revision": revision()}
         (output / "run.json").write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
 
@@ -248,12 +287,16 @@ def train(
         for threshold in sorted(checkpoints):
             if before < threshold <= trainer.tokens:
                 save_state(output / f"checkpoint-{threshold}.pt", model, trainer, stream, settings)
-                _log(output, {**state, "checkpoint": threshold, "mix": stream.mix()})
+                extra = {} if bank is None else {"variants": stream.exposure()}
+                _log(output, {**state, "checkpoint": threshold, "mix": stream.mix(), **extra})
                 print_line(f"checkpoint {threshold:,} at update {trainer.updates}")
         if trainer.updates % save_every == 0:
             save_state(output / "last.pt", model, trainer, stream, settings)
     save_state(output / "last.pt", model, trainer, stream, settings)
-    return {"updates": trainer.updates, "tokens": trainer.tokens, "stream_hash": stream.digest, "mix": stream.mix(), "done": trainer.tokens >= budget}
+    result = {"updates": trainer.updates, "tokens": trainer.tokens, "stream_hash": stream.digest, "mix": stream.mix(), "done": trainer.tokens >= budget}
+    if bank is not None:
+        result["variants"] = stream.exposure()
+    return result
 
 
 def _read(directory: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -314,8 +357,9 @@ def compare_pair(first: Path, second: Path) -> list[str]:
     for key in ("initial_shared_weights", "training", "model_seed", "data_seed", "checkpoints", "precision", "package"):
         if a[key] != b[key]:
             problems.append(f"{key} differs")
-    if a.get("schedule_tokens") != b.get("schedule_tokens"):
-        problems.append("schedule_tokens differs")
+    for key in ("schedule_tokens", "variants"):
+        if a.get(key) != b.get(key):
+            problems.append(f"{key} differs")
     shared = {k: v for k, v in a["model"].items() if k != "auxiliary_heads"}
     if shared != {k: v for k, v in b["model"].items() if k != "auxiliary_heads"}:
         problems.append("model size differs")

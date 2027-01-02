@@ -5,11 +5,13 @@ targets of the training cases. Byte-level BPE can encode any text, so unseen nam
 unknown token; they are split into smaller pieces.
 """
 
+import json
+import random
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any
 
-from tokenizers import Encoding, Tokenizer, decoders, models, pre_tokenizers, processors, trainers
+from tokenizers import Tokenizer, decoders, models, pre_tokenizers, processors, trainers
 
 from lcm.evaluation.records import Case, model_input
 
@@ -17,6 +19,7 @@ SPECIAL_TOKENS = ("<PAD>", "<BOS>", "<EOS>", "<MASK>", "<CONTEXT>", "<QUESTION>"
 VOCAB_SIZE = 8192
 MAX_INPUT = 256
 MAX_TARGET = 64
+SPACE = "\u0120"  # the byte-level BPE symbol of a space
 
 
 def train_tokenizer(texts: Iterable[str], vocab_size: int = VOCAB_SIZE) -> Tokenizer:
@@ -48,15 +51,79 @@ def case_texts(cases: Iterable[Case]) -> Iterator[str]:
             yield from pair
 
 
-def span_tokens(encoding: Encoding, start: int, end: int) -> list[int]:
+Offsets = Sequence[tuple[int, int]]
+
+
+def span_tokens(offsets: Offsets, start: int, end: int) -> list[int]:
     """Indices of the tokens that cover characters start to end of the encoded text."""
-    return [i for i, (s, e) in enumerate(encoding.offsets) if s < end and e > start]
+    return [i for i, (s, e) in enumerate(offsets) if s < end and e > start]
 
 
-def recovers_span(encoding: Encoding, start: int, end: int) -> bool:
+def recovers_span(offsets: Offsets, start: int, end: int) -> bool:
     """True when the tokens covering a span begin and end exactly at its edges."""
-    found = [encoding.offsets[i] for i in span_tokens(encoding, start, end)]
+    found = [offsets[i] for i in span_tokens(offsets, start, end)]
     return bool(found) and found[0][0] == start and found[-1][1] == end
+
+
+def merge_ranks(tokenizer: Tokenizer) -> dict[tuple[str, str], int]:
+    """The rank of every merge of the tokenizer, lowest first."""
+    ranks: dict[tuple[str, str], int] = {}
+    for rank, pair in enumerate(json.loads(tokenizer.to_str())["model"]["merges"]):
+        left, right = pair if isinstance(pair, list) else pair.split(" ")
+        ranks.setdefault((left, right), rank)
+    return ranks
+
+
+class DropoutEncoder:
+    """BPE-Dropout (Provilkov et al., 2020) with the vocabulary, merges and special tokens of a
+    trained tokenizer, for training inputs only. Each merge step drops every candidate merge with
+    probability p and applies the lowest-ranked one left, so the same text can give other token
+    sequences. Drawing from a given random source keeps the samples reproducible. With p = 0 the
+    result equals the ordinary encoding, IDs and offsets alike. Evaluation always uses the ordinary
+    tokenizer."""
+
+    def __init__(self, tokenizer: Tokenizer):
+        self.ranks = merge_ranks(tokenizer)
+        self.vocab = tokenizer.get_vocab()
+        self.pre_tokenizer = tokenizer.pre_tokenizer
+        self.special = re.compile("|".join(re.escape(token) for token in SPECIAL_TOKENS))
+
+    def pieces(self, word: str, p: float, rng: random.Random) -> list[str]:
+        parts = list(word)
+        while len(parts) > 1:
+            candidates = sorted((self.ranks[pair], i) for i, pair in enumerate(zip(parts, parts[1:])) if pair in self.ranks)
+            for _, i in candidates:
+                if p == 0 or rng.random() >= p:
+                    parts[i : i + 2] = [parts[i] + parts[i + 1]]
+                    break
+            else:
+                break
+        return parts
+
+    def encode(self, text: str, p: float, rng: random.Random) -> tuple[list[int], list[tuple[int, int]]]:
+        """Token IDs and character offsets, trimmed of spaces like the ByteLevel post-processor."""
+        ids: list[int] = []
+        offsets: list[tuple[int, int]] = []
+        position = 0
+        for match in [*self.special.finditer(text), None]:
+            end = len(text) if match is None else match.start()
+            for word, (start, stop) in self.pre_tokenizer.pre_tokenize_str(text[position:end]):
+                # Each symbol of a byte-level word is one byte of the source text.
+                chars = [c for c, char in enumerate(text[position + start : position + stop]) for _ in char.encode()]
+                first = 0
+                for piece in self.pieces(word, p, rng):
+                    last = first + len(piece)
+                    left, right = position + start + chars[first], position + start + chars[last - 1] + 1
+                    left = min(left + len(piece) - len(piece.lstrip(SPACE)), right)
+                    right = max(right - len(piece) + len(piece.rstrip(SPACE)), left)
+                    ids.append(self.vocab[piece])
+                    offsets.append((left, right))
+                    first = last
+            if match is not None:
+                ids.append(self.vocab[match[0]])
+                offsets.append(match.span())
+                position = match.end()
+        return ids, offsets
 
 
 def alignment_report(tokenizer: Tokenizer, cases: Sequence[Case]) -> dict[str, Any]:
@@ -75,7 +142,7 @@ def alignment_report(tokenizer: Tokenizer, cases: Sequence[Case]) -> dict[str, A
         for field in sorted(fields):
             for match in re.finditer(rf"\b{re.escape(field)}\b", source):
                 spans += 1
-                if not recovers_span(encoding, match.start(), match.end()):
+                if not recovers_span(encoding.offsets, match.start(), match.end()):
                     span_failures.append(f"{case.id}: {field}")
     return {"roundtrip_failures": roundtrip_failures, "spans_checked": spans, "span_failures": span_failures}
 

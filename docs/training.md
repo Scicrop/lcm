@@ -262,3 +262,33 @@ After about 2.2M processed tokens, the model has seen the PARSE and ANSWER examp
 Both cards ran together in a short check, with one pilot A job per card and 200 timed updates each. The check ran with local changes made before revision `87df24b`. Each card ran at about 28,700 tokens per second, against about 30,000 alone, with no bus errors on the x1 link of `cuda:0`.
 
 The two pilot `last.pt` files of the official profiles are the starting point of M3-06.
+
+## Segmentation variants (M3-07 E1a)
+
+E1a trains on PARSE and ANSWER inputs whose BPE segmentation varies. RESTORE examples, all targets and all evaluation keep the ordinary tokenizer. The feature is opt-in: without `--variants`, the stream, settings and hashes are those of E0.
+
+BPE-Dropout uses the vocabulary, merges and special tokens of the package tokenizer. At each merge step it drops every candidate merge with probability p and applies the lowest-ranked one left. With p = 0 it gives the ordinary IDs and offsets; this was checked on 27,096 texts of the real package. The policy reads only the text, never the target, a name list or capitalization.
+
+`lcm variants` writes a bank of sampled segmentations:
+
+```bash
+uv run lcm variants --package data/m3 --output runs/m3-07-e1a/bank-p010-8.jsonl --dropout 0.1 --count 8
+```
+
+- **Samples.** Every PARSE and ANSWER row gets 8 samples of its input. Each sample has its own random source, keyed by the data seed, the row ID, the side and the sample number. Natural duplicates and ordinary outcomes are kept.
+- **Limit.** A sample over the 256-token input limit is stored as null. The row then reads its ordinary encoding, counted as a fallback. Targets are not sampled in E1a.
+- **Header.** The first line records the settings, the hashes of `train.jsonl` and `tokenizer.json`, and a summary: fallbacks, samples equal to the ordinary encoding, distinct encodings per row, the token ratio and the fraction of person and object mentions split into more pieces than usual.
+- **Reproducibility.** Writing the bank twice gives the same bytes.
+
+`lcm train --variants <bank>` loads the bank and checks it against the package: hashes, data seed, one entry per row in ID order, 8 samples each, and every sample decoding to its input within the limit. Then:
+
+- **Selection.** Occurrence n of a row takes a sample from a shuffled cycle of 8. The cycle is keyed by the data seed, the row ID, the side and n // 8, so each cycle uses every sample once.
+- **One encoding.** The sampled IDs and offsets feed the encoder and the span targets of Model B alike.
+- **Lengths.** Actual token counts drive the task mix, the update boundaries and the replay on resume.
+- **Hash.** The running hash also covers the sample number and a hash of the token IDs of each sampled input.
+- **Settings.** `run.json` records the bank hash, dropout, count and seed under `variants`. Resume rejects another bank or a missing one, and `lcm pair` rejects two runs with different banks.
+- **Exposure.** Checkpoint log rows and the command output give the number of sampled inputs, fallbacks and distinct rows.
+
+The bank of the real package at p = 0.10 has 2,560 rows, 20,480 samples and no fallbacks. 608 samples equal the ordinary encoding, a row has 7.93 distinct encodings on average, and sampled inputs are 23% longer. About 26% of person mentions and 26% of object mentions have more pieces than usual; with the ordinary encoding none has more than one.
+
+The CPU tests check the equality at p = 0, text recovery and offsets under dropout, bank reproducibility and rejection of altered banks, the sampling cycles and the span targets on sampled inputs. For A and B, a run with variants stopped after 3 updates and resumed matches the uninterrupted one. A pair with a shared bank passes; a pair with another bank, or without one, fails.

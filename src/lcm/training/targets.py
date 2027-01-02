@@ -24,10 +24,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from tokenizers import Encoding, Tokenizer
+from tokenizers import Tokenizer
 
 from lcm.evaluation.meaning import EMPTY, INTENT_FIELDS
-from lcm.tokenizer.bpe import recovers_span, span_tokens
+from lcm.tokenizer.bpe import Offsets, recovers_span, span_tokens
 
 CLASSES = {
     "intent": tuple(INTENT_FIELDS),
@@ -38,7 +38,7 @@ SPANS = ("actor", "object", "recipient", "second_actor", "second_object")
 HEADS = (*CLASSES, *SPANS)
 
 # Meaning field of each span head, by intent
-_SPAN_FIELDS = {
+SPAN_FIELDS = {
     "CHECK_ORDER": {"actor": "actor_1", "object": "object_1", "second_actor": "actor_2", "second_object": "object_2"},
     "CHECK_ACTION": {"actor": "actor", "object": "object", "recipient": "recipient"},
     "REQUEST_ACTION": {"actor": "actor", "object": "object", "recipient": "recipient"},
@@ -57,14 +57,14 @@ class Targets:
 NONE = Targets()
 
 
-def _mentions(value: str, text: str, start: int, end: int) -> list[tuple[int, int]]:
+def mentions(value: str, text: str, start: int, end: int) -> list[tuple[int, int]]:
     """Character spans of every whole-word mention of value between start and end."""
     words = r"\s+".join(re.escape(word) for word in value.split())
     pattern = re.compile(rf"(?<!\w){words}(?!\w)", re.IGNORECASE)
     return [match.span() for match in pattern.finditer(text, start, end)]
 
 
-def locate(value: str, text: str, encoding: Encoding) -> tuple[int, int] | str:
+def locate(value: str, text: str, offsets: Offsets) -> tuple[int, int] | str:
     """The first and last token of the unique mention of value, or the reason there is none."""
     if value == EMPTY:
         return "empty field"
@@ -72,20 +72,22 @@ def locate(value: str, text: str, encoding: Encoding) -> tuple[int, int] | str:
         return "addressee YOU"
     split = text.find(_QUESTION)
     split = 0 if split < 0 else split
-    found = _mentions(value, text, split, len(text)) or _mentions(value, text, 0, split)
+    found = mentions(value, text, split, len(text)) or mentions(value, text, 0, split)
     if not found:
         return "not in input"
     if len(found) > 1:
         return "repeated mention"
     start, end = found[0]
-    if not recovers_span(encoding, start, end):
+    if not recovers_span(offsets, start, end):
         return "token boundary"
-    tokens = span_tokens(encoding, start, end)
+    tokens = span_tokens(offsets, start, end)
     return tokens[0], tokens[-1]
 
 
-def auxiliary_targets(example: dict[str, Any], tokenizer: Tokenizer) -> Targets:
-    """The auxiliary targets of one package example. Only its input and target are read."""
+def auxiliary_targets(example: dict[str, Any], tokenizer: Tokenizer, offsets: Offsets | None = None) -> Targets:
+    """The auxiliary targets of one package example. Only its input and target are read. Spans
+    point into the ordinary encoding of the input, or into the given token offsets of the
+    encoding the model actually reads."""
     if example["task"] != "PARSE":
         return NONE
     intent, *values = [part.strip() for part in example["target"].split("|")]
@@ -98,11 +100,12 @@ def auxiliary_targets(example: dict[str, Any], tokenizer: Tokenizer) -> Targets:
     else:
         classes["polarity"] = CLASSES["polarity"].index(fields["polarity"])
         skipped["relation"] = "not in intent"
-    encoding = tokenizer.encode(example["input"])
+    if offsets is None:
+        offsets = tokenizer.encode(example["input"]).offsets
     spans = {}
     for head in SPANS:
-        name = _SPAN_FIELDS[intent].get(head)
-        found = "not in intent" if name is None else locate(fields[name], example["input"], encoding)
+        name = SPAN_FIELDS[intent].get(head)
+        found = "not in intent" if name is None else locate(fields[name], example["input"], offsets)
         if isinstance(found, str):
             skipped[head] = found
         else:

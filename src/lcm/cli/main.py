@@ -395,13 +395,24 @@ def _train(args: argparse.Namespace) -> None:
     result = train(
         args.package, args.output, config, args.version, args.seed, device, training, args.checkpoints,
         save_every=args.save_every, log_every=args.log_every, stop_after=args.stop_after, resume=args.resume,
-        schedule_tokens=args.schedule_tokens,
+        schedule_tokens=args.schedule_tokens, variants=args.variants,
     )
     state = "finished" if result["done"] else "stopped; continue with --resume"
     print(f"Model {args.version}: {result['updates']} updates, {result['tokens']:,} processed tokens, {state}")
     for task, row in result["mix"].items():
         print(f"  {task}: {row['examples']:,} examples ({row['unique']:,} distinct), {row['share']:.1%} of processed tokens")
+    if "variants" in result:
+        exposure = result["variants"]
+        print(f"  sampled inputs {exposure['sampled']:,}, fallbacks {exposure['fallback']:,}, rows {exposure['rows']:,}")
     print(f"  stream hash {result['stream_hash']}")
+
+
+def _variants(args: argparse.Namespace) -> None:
+    from lcm.training.variants import write_bank
+
+    header = write_bank(args.package, args.output, args.dropout, args.count)
+    print(json.dumps(header["summary"], indent=2))
+    print(f"Bank written to {args.output}, sha256 {sha256_file(args.output)}")
 
 
 def _pair(args: argparse.Namespace) -> None:
@@ -546,9 +557,17 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("--save-every", type=int, default=500, help="updates between saves of last.pt")
     command.add_argument("--log-every", type=int, default=50, help="updates between log rows")
     command.add_argument("--schedule-tokens", type=int, help="learning-rate horizon in tokens (default: last checkpoint)")
+    command.add_argument("--variants", type=Path, help="variant bank from lcm variants: sampled segmentations of PARSE and ANSWER inputs")
     command.add_argument("--stop-after", type=int, help="stop after this many updates, saving last.pt")
     command.add_argument("--resume", action="store_true", help="continue the run in --output from last.pt")
     command.set_defaults(run=_train)
+
+    command = commands.add_parser("variants", help="sample a bank of BPE-Dropout segmentations of the PARSE and ANSWER training inputs")
+    command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
+    command.add_argument("--output", type=Path, required=True, help="new JSONL file for the bank")
+    command.add_argument("--dropout", type=float, default=0.1, help="probability of dropping each candidate merge")
+    command.add_argument("--count", type=int, default=8, help="samples per input")
+    command.set_defaults(run=_variants)
 
     command = commands.add_parser("pair", help="check that two runs of lcm train are a fair A/B pair")
     command.add_argument("first", type=Path, help="run directory")
