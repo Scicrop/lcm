@@ -148,7 +148,8 @@ class Trainer:
         self.optimizer, self.scheduler = optimizer_for(model, config, updates)
         self.dtype = precision(device)
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.dtype == torch.float16)
-        self.updates = 0
+        self.updates = 0  # update steps, including those the FP16 scaler skipped
+        self.skipped = 0
         self.tokens = 0
 
     def state_dict(self) -> dict[str, Any]:
@@ -158,6 +159,7 @@ class Trainer:
             "scheduler": self.scheduler.state_dict(),
             "scaler": self.scaler.state_dict(),
             "updates": self.updates,
+            "skipped": self.skipped,
             "tokens": self.tokens,
         }
 
@@ -166,6 +168,7 @@ class Trainer:
         self.scheduler.load_state_dict(state["scheduler"])
         self.scaler.load_state_dict(state["scaler"])
         self.updates, self.tokens = state["updates"], state["tokens"]
+        self.skipped = state.get("skipped", 0)  # absent from checkpoints older than M3-05
 
     def update(self, microbatches: Iterator[list[Encoded]]) -> dict[str, Any]:
         """One optimizer update over microbatches holding `tokens_per_update` processed tokens. Returns
@@ -207,14 +210,22 @@ class Trainer:
             self.scaler.scale(loss).backward()
         self.scaler.unscale_(self.optimizer)
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.config.max_gradient_norm)
+        scale = self.scaler.get_scale()
         self.scaler.step(self.optimizer)
         self.scaler.update()
-        self.scheduler.step()
+        # With FP16, the scaler skips the optimizer step on overflow and lowers its scale. The
+        # schedule then waits for the next completed update.
+        skipped = self.scaler.is_enabled() and self.scaler.get_scale() < scale
+        if skipped:
+            self.skipped += 1
+        else:
+            self.scheduler.step()
         self.updates += 1
         self.tokens += tokens
         result: dict[str, Any] = {
             "loss": sum(task_loss.values()) / targets,
             "tokens": tokens,
+            "skipped": skipped,
             "tasks": {task: task_loss[task] / n for task, n in task_tokens.items()},
         }
         if heads:

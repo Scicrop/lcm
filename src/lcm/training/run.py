@@ -121,7 +121,30 @@ def check_samples(package: Path, rows: Sequence[Example], tokenizer: Tokenizer, 
             raise InputError(f"the training stream differs from batch {number} of {package / 'samples.json'}")
 
 
-def _save(path: Path, model: Transformer, trainer: Trainer, stream: Stream, settings: dict[str, Any]) -> None:
+def prepare(
+    package: Path, config: ModelConfig, version: str, model_seed: int, device: torch.device, training: TrainingConfig
+) -> tuple[list[Example], Tokenizer, dict[str, Any]]:
+    """Open a package, check its sample batches and the model configuration, and return the
+    training rows, the tokenizer and the run settings."""
+    manifest = open_package(package)
+    rows = load_documents(package / "train.jsonl")
+    tokenizer = load_tokenizer(package)
+    check_samples(package, rows, tokenizer, manifest["seed"])
+    if config.auxiliary_heads != (version == "B") or config.vocab_size != tokenizer.get_vocab_size():
+        raise InputError("the model configuration does not fit the version or the tokenizer")
+    settings = {
+        "version": version,
+        "model": asdict(config),
+        "training": asdict(training),
+        "model_seed": model_seed,
+        "data_seed": manifest["seed"],
+        "precision": str(precision(device) or torch.float32),
+        "package": manifest["outputs"],
+    }
+    return rows, tokenizer, settings
+
+
+def save_state(path: Path, model: Transformer, trainer: Trainer, stream: Stream, settings: dict[str, Any]) -> None:
     """A checkpoint holds the model in the layout load_model reads, plus the training state."""
     record = {
         "config": asdict(model.config),
@@ -160,25 +183,10 @@ def train(
         raise InputError("checkpoints must be distinct positive token counts")
     if min(log_every, save_every, training.microbatch_examples, training.tokens_per_update) <= 0:
         raise InputError("logging, saving, microbatch and update sizes must be positive")
-    manifest = open_package(package)
-    rows = load_documents(package / "train.jsonl")
-    tokenizer = load_tokenizer(package)
-    data_seed = manifest["seed"]
-    check_samples(package, rows, tokenizer, data_seed)
-    auxiliary = version == "B"
-    if config.auxiliary_heads != auxiliary or config.vocab_size != tokenizer.get_vocab_size():
-        raise InputError("the model configuration does not fit the version or the tokenizer")
+    rows, tokenizer, settings = prepare(package, config, version, model_seed, device, training)
+    data_seed, auxiliary = settings["data_seed"], version == "B"
     budget = max(checkpoints)
-    settings = {
-        "version": version,
-        "model": asdict(config),
-        "training": asdict(training),
-        "model_seed": model_seed,
-        "data_seed": data_seed,
-        "checkpoints": sorted(checkpoints),
-        "precision": str(precision(device) or torch.float32),
-        "package": manifest["outputs"],
-    }
+    settings["checkpoints"] = sorted(checkpoints)
     updates = math.ceil(budget / training.tokens_per_update)
 
     if resume:
@@ -220,19 +228,19 @@ def train(
         stream.boundary(trainer.updates)
         state = {"update": trainer.updates, "tokens": trainer.tokens, "stream_hash": stream.digest}
         if trainer.updates % log_every == 0:
-            row = {**state, "loss": round(step["loss"], 6), "tasks": {t: round(v, 6) for t, v in step["tasks"].items()}}
+            row = {**state, "skipped": trainer.skipped, "loss": round(step["loss"], 6), "tasks": {t: round(v, 6) for t, v in step["tasks"].items()}}
             if "auxiliary" in step:
                 row["auxiliary"] = round(step["auxiliary"], 6)
             _log(output, row)
             print_line(f"update {trainer.updates}: {trainer.tokens:,} tokens, loss {step['loss']:.4f}")
         for threshold in sorted(checkpoints):
             if before < threshold <= trainer.tokens:
-                _save(output / f"checkpoint-{threshold}.pt", model, trainer, stream, settings)
+                save_state(output / f"checkpoint-{threshold}.pt", model, trainer, stream, settings)
                 _log(output, {**state, "checkpoint": threshold, "mix": stream.mix()})
                 print_line(f"checkpoint {threshold:,} at update {trainer.updates}")
         if trainer.updates % save_every == 0:
-            _save(output / "last.pt", model, trainer, stream, settings)
-    _save(output / "last.pt", model, trainer, stream, settings)
+            save_state(output / "last.pt", model, trainer, stream, settings)
+    save_state(output / "last.pt", model, trainer, stream, settings)
     return {"updates": trainer.updates, "tokens": trainer.tokens, "stream_hash": stream.digest, "mix": stream.mix(), "done": trainer.tokens >= budget}
 
 

@@ -364,6 +364,41 @@ def _pair(args: argparse.Namespace) -> None:
     print(f"{args.first} and {args.second} share starting weights, settings and the stream at every logged update")
 
 
+def _profile(args: argparse.Namespace) -> None:
+    from dataclasses import replace
+
+    import torch
+
+    from lcm.model.transformer import SIZES
+    from lcm.training.memorization import load_tokenizer
+    from lcm.training.profile import profile
+    from lcm.training.trainer import TrainingConfig
+
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    vocab = load_tokenizer(args.package).get_vocab_size()
+    config = replace(SIZES[args.size], vocab_size=vocab, auxiliary_heads=args.version == "B")
+    training = TrainingConfig(
+        learning_rate=args.learning_rate, auxiliary_weight=args.auxiliary_weight, microbatch_examples=args.microbatch
+    )
+    report = profile(args.package, args.output, config, args.version, args.seed, device, training, args.updates, args.warmup)
+    print(f"Report in {args.output / 'profile.json'}")
+    if not report["fits"]:
+        raise InputError(f"{args.size} {args.version} does not fit with {args.microbatch} examples per microbatch")
+
+
+def _profiles(args: argparse.Namespace) -> None:
+    from lcm.training.profile import summarize
+
+    reports = [json.loads((directory / "profile.json").read_text(encoding="utf-8")) for directory in args.directories]
+    summary = summarize(reports, args.seeds)
+    for run in summary["runs"]:
+        hours = "does not fit" if run["hours"] is None else f"{run['hours']:.2f} h"
+        print(f"{run['size']} {run['version']} on {run['device']}: {hours}")
+    print(f"One seed: {summary['hours_one_seed']:.2f} h; {args.seeds} seeds: {summary['gpu_hours']:.2f} GPU-hours")
+    if summary["failed"]:
+        print("Does not fit: " + ", ".join(summary["failed"]))
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lcm", description="Linguistic Core Model tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -448,6 +483,25 @@ def _build_parser() -> argparse.ArgumentParser:
     command.add_argument("first", type=Path, help="run directory")
     command.add_argument("second", type=Path, help="run directory")
     command.set_defaults(run=_pair)
+
+    command = commands.add_parser("profile", help="time and measure Model A or B on the training stream of a package")
+    command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")
+    command.add_argument("--output", type=Path, required=True, help="new directory for the report and the final model")
+    command.add_argument("--size", choices=["pilot", "reference"], default="pilot", help="model size")
+    command.add_argument("--version", choices=["A", "B"], default="A", help="A, or B with the auxiliary heads")
+    command.add_argument("--seed", type=int, required=True, help="model seed; the data order uses the seed of the package")
+    command.add_argument("--device", help="torch device, such as cuda:1 (default: cuda when available)")
+    command.add_argument("--updates", type=int, default=500, help="completed optimizer updates to time")
+    command.add_argument("--warmup", type=int, default=20, help="completed optimizer updates before the timing starts")
+    command.add_argument("--microbatch", type=int, default=8, help="examples per microbatch")
+    command.add_argument("--learning-rate", type=float, default=1e-3, help="peak AdamW learning rate")
+    command.add_argument("--auxiliary-weight", type=float, default=0.2, help="weight of the auxiliary loss of B")
+    command.set_defaults(run=_profile)
+
+    command = commands.add_parser("profiles", help="sum the training hours of profiles for the full matrix")
+    command.add_argument("directories", type=Path, nargs="+", help="directories written by lcm profile")
+    command.add_argument("--seeds", type=int, default=3, help="model seeds of the full matrix")
+    command.set_defaults(run=_profiles)
 
     command = commands.add_parser("targets", help="report the auxiliary targets of Model B on the training set of a package")
     command.add_argument("--package", type=Path, required=True, help="directory written by lcm package")

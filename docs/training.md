@@ -26,6 +26,7 @@ The model is an encoder-decoder Transformer built from PyTorch encoder and decod
 - An optimizer update gathers microbatches of 8 examples until they hold 4,096 processed tokens, counted as input plus target tokens without padding. The gradient is the mean over the target tokens of the update.
 - The optimizer is AdamW with betas 0.9 and 0.98. Weight decay is 0.01 on matrices only, and gradients are clipped at norm 1.0. The learning rate warms up over the first 5% of updates, then follows a cosine decay to zero.
 - On a GPU, training uses BF16 autocast where the card supports it, and FP16 with gradient scaling otherwise. On CPU it runs in full precision.
+- With FP16, the scaler skips the optimizer step when the gradients overflow. A skipped step is counted apart and does not advance the learning rate schedule. The update count still includes it, so the stream, the logs and the checkpoints keep one boundary per step.
 - The peak learning rate of 1e-3 and the dropout of 0.1 are settings for the memorization check. The settings of the full training runs are fixed separately before M4.
 - PyTorch is in the default `train` dependency group, with CUDA wheels from PyPI. CI installs the CPU build of the same locked version, and the tests run on CPU.
 
@@ -196,3 +197,20 @@ A checkpoint holds the model in the layout `load_model` reads, plus:
 The CPU tests use small token budgets in place of 10M and 30M. For each version, a run stopped after 3 updates and resumed must match the uninterrupted run in counters, stream hash, logs and checkpoint weights. Tests also check the next batch, independence from the model seed and rejection of inconsistent saved state or incomplete pairs.
 
 On the real package, short A and B runs with checkpoints at 200,000 and 400,000 tokens took 93 updates and 400,857 processed tokens each. The original log comparison passed. The mix came out at 40.0, 30.0 and 30.0% of processed tokens. An A run stopped at update 30 and resumed ended with the same stream hash as the uninterrupted run.
+
+## Speed and memory
+
+`lcm profile` measures one model on the training stream of a package, from fresh weights:
+- it runs 20 warmup updates, resets the peak memory counters and times the next 500 completed optimizer updates;
+- the timing includes data loading and training, with CUDA synchronized at both ends, and excludes the log and the final `last.pt`, written afterwards;
+- the learning rate follows the schedule of a full 30M-token run;
+- steps the FP16 scaler skips are counted apart and do not count toward the 500.
+
+`profile.json` records the device and its PCI bus, the Python, PyTorch, CUDA, cuDNN and driver versions, the precision, the microbatch, the mean number of microbatches per update, processed tokens per second, peak allocated and reserved GPU memory, skipped steps, and the mean losses by task over the first and last 50 timed updates. The estimate for a full run is `30,000,000 / tokens_per_second / 3,600` hours. A configuration that runs out of memory gets a report with `fits` false. Rerun both members of the pair with a smaller `--microbatch`; the update keeps 4,096 processed tokens.
+
+`lcm profiles` adds the estimates of the four configurations and multiplies the sum by the three model seeds of M4:
+
+```
+uv run lcm profile --package data/m3 --output runs/m3-05/pilot-A --size pilot --version A --seed 0 --device cuda:1
+uv run lcm profiles runs/m3-05/pilot-A runs/m3-05/pilot-B runs/m3-05/reference-A runs/m3-05/reference-B
+```
